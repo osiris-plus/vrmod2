@@ -1,0 +1,147 @@
+---
+name: vrmod-development
+description: Develop and live-test VRMod2 lifecycle, legacy OpenVR backend, stereo rendering, bindings and scoped reloads in a running Garry's Mod listen server.
+---
+
+# VRMod2 Development
+
+## Applies To
+
+VRMod2 scaffold, local session, native contract, tracking validity, stereo render scope, SteamVR bindings, live loading and restart validation. For NxRP VGUI design use `ui-ux`; for custom shaders use `gmod-shaders` separately.
+
+Read `VRMOD_ARCHITECTURE.md`, `VRMOD_REPOSITORY_ANALYSIS.md` and the current implementation. Architecture phases are not claims of completed features.
+
+## Milestone Commits
+
+The user requires a Git commit for every completed milestone in this project. This is standing authorization to commit the relevant completed work, not to push, amend, rewrite history or include unrelated changes. Later user restrictions take precedence.
+
+- Define a milestone as a coherent, verified increment with recorded limitations, not every edit or tool call.
+- Before declaring it complete, run relevant checks, inspect `git status`, `git diff` and `git log --oneline -10`, and review the staged diff for secrets and unintended files.
+- Stage explicit intended paths only. Keep unrelated user files/settings out of the commit.
+- Use a concise descriptive message; report the resulting commit hash and any remaining uncommitted work.
+- Do not manufacture historical intermediate commits from unverified or broken snapshots. Commit the first verified baseline when no earlier commits exist.
+- Follow-up fixes after a milestone commit receive new commits; do not amend the milestone unless explicitly requested.
+
+## Prerequisites
+
+- Call GTerm game status first; trust reachable realms. Stop on disconnection rather than retrying blindly.
+- A native module is only needed on the client. Do not require it on server or ordinary addon include.
+- SteamVR/HMD must be available before native initialization.
+- Run in a controlled listen-server environment, not a public production server.
+- Preserve existing source/settings and check runtime status before starting/stopping.
+
+## Current Boundaries
+
+As of 2026-10-24, A/B is a local preview only. No authoritative membership, pose networking, locomotion, avatar IK, pickup, damage or VR weapon actions. `vrmod.IsPlayerInVR` deliberately returns false for the existing NxRP consumer; `vrmod.IsActive()` reports the local session. Do not expand gameplay eligibility via client state.
+
+Public commands: `vrmod2_probe`, `vrmod2_start`, `vrmod2_stop`, `vrmod2_recenter`, `vrmod2_status`. F8 and the controller exit action stop preview. A repeated start must be rejected; repeated stop must be safe.
+
+## Verified Native Artifact
+
+Windows x64 installed module reported 21 and matched the bundled reference artifact:
+
+```text
+SHA256 38795D7CA9A25ECD34BBBB557ACDBB3CA947B241DBFA6E554CA6B54C8EFA4155
+166912 bytes
+```
+
+The provided reference C++ source returns 23. Artifact identity does not establish that the DLL was built from this source. Optional Pescorr v103 wrappers do not implement missing native exports.
+
+Verified installed v21 bounds order, also matching the inspected v23 source:
+
+```text
+left.uMin, left.vMin, left.uMax, left.vMax,
+right.uMin, right.vMin, right.uMax, right.vMax
+```
+
+Do not infer support for an unknown module from a larger version number. Check actual exports and a known contract. Probe may load the DLL and call version/HMD-presence functions but must not sample poses/display before Init.
+
+## Live Loading
+
+New addon folders/files are not necessarily visible in the running Lua search path. Check `gterm_check_game_file` before include. Disk presence under addons is not proof of mounting.
+
+For a folder created after the game started, a temporary GMA can be built with the installed `bin/win64/gmad.exe`, excluding tests/config/docs via addon metadata. Verify the output parent directory first. In the inspected environment `game.MountGMA` failed for an absolute Temp path but succeeded for `data/vrmod2_stage_ab_02.gma`. This is an observed path behavior, not a universal filesystem guarantee.
+
+Mounted updates may leave `include` executing a cached old chunk even while `file.Read(path, "LUA")` returns current source. This was reproduced for `sh_api.lua`. Do not repeatedly claim the fix is live based only on file.Read equality.
+
+An explicit local-only development fixture loads current disk code without a global include detour:
+
+```lua
+local source = file.Read("addons/vrmod2/tests/engine/load_from_disk.lua", "MOD")
+assert(source)
+local chunk = CompileString(source, "vrmod2_dev_load", false)
+assert(type(chunk) == "function", tostring(chunk))
+chunk()
+```
+
+Run separately in each reachable realm when testing realm initialization. It is not a runtime downloader, autorun or production fallback. Do not ship a general filesystem execution feature.
+
+## Legacy Texture Sharing
+
+Private state in `debug.getregistry()` must use **rawget/rawset**. GMod replaces it with a facade in `lua/includes/util.lua`: indexed reads fall back to `FindMetaTable`, and string/table writes call `RegisterMetaTable`. A normal write of an owner token registers it as a metatable; setting its raw key to nil then leaves the fallback visible, falsely blocking the next native Init. Standalone mocks with ordinary tables do not reproduce this. Test with the registry's retained-metatable fallback semantics; do not bypass a real native owner or failed-Shutdown lock to fix a ghost lookup.
+
+- Only a genuinely fresh allocation is allowed between ShareTextureBegin/Finish. A cached GetRenderTarget lookup does not consume the hook.
+- No yields, callbacks or unrelated allocations inside this bracket.
+- Do not loop RT names or reset the ledger on addon reload. Current implementation budgets four attempts per client Lua lifetime and gives each lifetime one namespace.
+- Reserve an attempt before Begin, including failures. At exhaustion stop before native initialization and require process restart.
+- If hook consumption is uncertain, mark restart-required. Source Shutdown does not prove hook disarming.
+- Dropping Lua references does not release engine RTs. Read actual texture Width/Height; Source can round requested dimensions.
+- Unlimited bounded-memory restarts require a native API/resource-lifecycle change.
+- Lua pcall cannot interrupt a native hang. Native wait/busy-loop timeouts are not established by successful Lua tests.
+
+## Tracking And Rendering
+
+### Screenshot Bounds And Asymmetric Projection
+
+A SteamVR screenshot crash was recorded at 2026-10-24 22:05:14 in `C:\Steam\logs\vrcompositor.txt`: screenshot texture bounds included `uMin=-0.138`, `vMax=1.107`; `CreateTexture2D` failed with `0x80070057`, reported `w=-2047,h=2048`, and compositor raised `c0000005` (UI error -203). The log establishes this failure sequence, not the compositor's internal arithmetic. Do not reproduce an already crashing capture blindly.
+
+Never encode lens projection offsets by moving Submit UVs outside the actual texture. Windows atlas bounds are fixed `(0,0,.5,1)` and `(.5,0,1,1)`; platform V inversion stays separate. Backend validates finite, nonempty `[0,1]` rectangles before native submission. Do not clamp old shifted UVs: that changes optics.
+
+For standard OpenVR matrix entries `a=P11,b=P22,c=P13,d=P23`, use `fov=2*atan(1/a)`, `aspect=b/a` and an asymmetric render frustum. Verified GMod Lua `ViewData.offcenter` uses **eye-relative pixels**, natural `left=0,right=w,top=0,bottom=h`:
+
+```lua
+offcenter = {
+	left = w * c * .5,
+	right = w * (1 + c * .5),
+	top = h * d * .5,
+	bottom = h * (1 + d * .5)
+}
+```
+
+Use actual allocated viewport dimensions, not requested RT sizes, and do not add the right eye's atlas x offset to these values. Source C++ high-top/low-bottom conventions are not the Lua binding: copying `top=h,bottom=0` flips the image. Passing normalized 0..1 values directly instead of pixels also gives the wrong projection.
+
+`tests/engine/projection_probe.lua` verifies the identity and positive optical-axis shifts offscreen using actual engine projection. With `c=.2,d=.1` the center shifted from `(.5W,.5H)` to `(.4W,.55H)` without vertical inversion. It must run with stereo stopped and `gmod_mcore_test=0`; preserve and restore the user's value around the explicit diagnostic. This verifies the GMod binding, not SteamVR screenshot recovery or headset comfort. A subsequent screenshot after restarting the crashed runtime remains a separate hardware check.
+
+### Frame Ownership
+
+Clear the previous borrowed outer pose table immediately before GetPoses, then transform current entries into addon-owned world state. Native per-pose references remain separate in the inspected implementation. This prevents stale keys but does not repair native unchecked API errors.
+
+Distinguish raw runtime, world tracking, visual and server gameplay poses. Never mutate one into another. Invalid/nonfinite/stale values must not remain eligible. Snapshot scale consistently per session.
+
+One renderer owns eye passes and the RT stack. Input hooks and render hooks can synchronously call Stop: recheck session generation after external callback boundaries. Do not push a disposed target or let a stale frame fault a later session. Reject synchronous restart/reload while rendering and unwind an active render scope before advertising it idle.
+
+The successful outer `RenderScene` must return true, including repeated outer calls in the same engine frame. Nested/secondary RT calls must not be hijacked. Compose the desktop mirror within the owned scene rather than depending on a third default desktop world pass. Both eye views explicitly disable `dopostprocess` and `bloomtone`; shared temporal postprocessing has no established stereo-safe history.
+
+Match Catse's `gmod_mcore_test=0` precaution during stereo rendering. A user report of severe flicker occurred with the initial preview while this setting was 1; that preview also lacked the outer return true. These are corrected compatibility differences, not independently proven sole causes of all HMD flicker. Preserve/restore the original setting, wait for a queued override to actually apply before submitting/rendering, and restore even if stop occurs while the override is pending. Do not force `mat_queue_mode`, HDR, MSAA or unrelated effects globally without separate evidence.
+
+`tests/engine/stereo_isolation.lua` is an explicit offscreen eye-overwrite probe that requires stopped VR and never initializes/submits to the HMD. The initial 1024x512 probe found no changes in 25 sampled left-eye pixels after the right pass, with or without scissor/postprocessing flags. This is limited evidence for that target/view, not proof of every full-resolution or temporal path. Do not claim a single mirror screenshot validates temporal stability in both eyes.
+
+Window focus gates ordinary logical input, not the headset image; otherwise the display blanks when the editor/SteamVR is focused. Exit remains available. Preview must not fire/use through a desktop menu.
+
+## Validation
+
+Run all current standalone suites under `tests/unit/` using lua52: `session_test.lua`, `actions_test.lua`, `pipeline_test.lua`, `renderer_test.lua`, `runtime_test.lua`. These cover scoped cleanup, input/storage, loader/backend, render reentrancy and disposed-runtime/native ownership. Add a regression when finding a lifecycle bug rather than trusting one successful start.
+
+Live checks:
+
+1. Load client/server; server status ready without native require.
+2. Probe, start, inspect status and current HMD/hand poses.
+3. Confirm eyePasses advances by two per complete valid stereo frame.
+4. Verify recenter, duplicate-start rejection and stop removing only owned hooks.
+5. Restart within the remaining texture budget; inspect cleanupErrors and notificationErrors.
+6. Check lost-sample invalidation and recovery. An injected empty sample is a simulation, not a physical-disconnect test.
+7. Use a screenshot region only for genuinely visual output questions. Counters do not prove RT image correctness; a desktop mirror image does not prove in-headset comfort.
+
+Native Init may take longer than a short GTerm capture. One observed call reported a delivery timeout despite console subsequently showing running. Read recent console output and current state before retrying; do not consume another texture slot blindly.
+
+Document what was actually checked: mocked behavior, engine state, mirror pixels and hardware experience are different levels of evidence.

@@ -1,0 +1,6 @@
+{
+	"title": "VRMod2 Development",
+	"type": "tool",
+	"tags": ["realism", "fun"],
+	"ignore": [".git/*", ".kilo/*", "tests/*", "*.md", "*.txt"]
+}

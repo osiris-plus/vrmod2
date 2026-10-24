@@ -1,0 +1,426 @@
+# Архитектура VRMod2
+
+Дата: 24 октября 2026 года.
+Статус: проект архитектуры для поэтапной реализации; не описание уже существующего кода.
+
+Основание: [анализ репозиториев](VRMOD_REPOSITORY_ANALYSIS.md), `AGENTS.md`, `CODING_STYLE.txt`.
+
+## 1. Цели и границы
+
+Строим модульный монолит для Garry’s Mod: один аддон, явная сборка подсистем, небольшие контракты и обычные Lua-таблицы/функции. Не строим универсальный framework для аддонов.
+
+Приоритеты в порядке важности:
+
+1. Безопасность серверных действий и сохранение правил gamemode.
+2. Надёжные запуск, остановка, восстановление и владение ресурсами.
+3. Предсказуемые tracking, input и stereo rendering.
+4. Понятная навигация по коду и локальность изменений.
+5. Совместимость с нужными SWEP, транспортом и интерфейсами.
+6. Дополнительные VR-возможности и измеренные оптимизации.
+
+Базовый VRMod2 не должен требовать DarkRP, NxRP, ARC9 или определённый транспорт. Их интеграции подключаются адаптерами. Native VR backend необходим только клиенту, запускающему VR; обычные клиенты и dedicated server должны загружать свою часть без DLL и SteamVR.
+
+На первом этапе поддерживаем один проверенный OpenVR backend. OpenXR, второй renderer и универсальную систему физических перезарядок не закладываем как уже реализованные возможности.
+
+## 2. Принципы без переусложнения
+
+| Принцип | Применение | Чего не делаем |
+| --- | --- | --- |
+| SRP | Файл/подсистема имеет одну причину изменения: session, input, codec, pickup | Не создаём класс под каждую функцию |
+| OCP | Новая оружейная/транспортная база добавляется адаптером | Не строим plugin framework ради одной реализации |
+| LSP | Backend/adapter соблюдает документированные результаты и ошибки | Не выдаём неподдерживаемую возможность за успешный no-op |
+| ISP | Tracking, display, haptics и настройки имеют небольшие контракты | Не передаём всем общий service context с доступом ко всему |
+| DIP | Высокоуровневая логика получает нужные зависимости при создании | Не ищем сервисы через глобальный locator |
+| KISS/YAGNI | Прямые вызовы и явный порядок загрузки | Нет автосканирования модулей, DI container, ECS или внутреннего event bus |
+| Composition | Обычные таблицы и функции, адаптеры вместо наследования | Нет цепочек базовых классов и универсальных metatable-моделей |
+
+Конкретные паттерны: composition root, adapter, facade, небольшие state machines и scoped cleanup. Strategy применяется там, где уже есть реальный выбор: направление движения или активный vehicle adapter. Repository pattern для простого JSON-файла не нужен.
+
+SOLID описывает границы ответственности, а не требование писать объектно-ориентированный Lua. Если простая функция решает задачу яснее объекта, используем функцию.
+
+## 3. Направление зависимостей
+
+```text
+public API / команды / GMod callbacks
+                  |
+                  v
+           orchestration session
+                  |
+                  v
+      tracking / input / locomotion
+      avatar / weapons / interactions
+                  |
+                  v
+       узкие внешние адаптеры
+     native / net / storage / gamemode
+```
+
+Математика, schema и state transitions по возможности не зависят от hooks, net, VGUI или SteamVR. Engine glue может напрямую использовать GMod API: оборачивать каждую engine-функцию ради абстракции не нужно.
+
+Правила:
+
+- Backend не знает о VGUI, DarkRP, pickup и SWEP.
+- Renderer потребляет подготовленное состояние, не меняет деньги, ammo или разрешения.
+- UI вызывает команды подсистем, но не изменяет их внутренние таблицы.
+- Codec сериализует данные, но не принимает решения о правах.
+- Transport ограничивает и доставляет сообщения; gameplay service авторизует действие.
+- NxRP adapter знает о core API; core не знает о NxRP adapter.
+- Циклические зависимости запрещены. Общую обязанность переносим к её владельцу, не в очередной `utils.lua`.
+
+## 4. Дерево файлов
+
+Целевой ориентир, не список файлов, которые нужно немедленно создать. Пустые каталоги и заглушки заранее не заводим. Разделяем файл, когда в нём действительно появляются разные обязанности или самостоятельный контракт.
+
+```text
+vrmod2/
+|-- AGENTS.md
+|-- CODING_STYLE.txt
+|-- VRMOD_REPOSITORY_ANALYSIS.md
+|-- VRMOD_ARCHITECTURE.md
+|-- addon.json                         # перед поставкой
+|-- LICENSE                            # после выбора условий своего кода
+|-- THIRD_PARTY_NOTICES.md              # при первом переносе чужого кода
+|-- lua/
+|   |-- autorun/
+|   |   `-- vrmod2_init.lua             # единственная точка входа
+|   `-- vrmod2/
+|       |-- sh_manifest.lua            # явные пути, realms, порядок
+|       |-- sh_bootstrap.lua           # include и сборка зависимостей
+|       |-- sh_api.lua                 # стабильный публичный facade
+|       |-- core/
+|       |   |-- sh_version.lua         # отдельные версии контрактов
+|       |   |-- sh_config.lua          # определения и проверка настроек
+|       |   |-- sh_scope.lua           # только учёт cleanup
+|       |   |-- cl_session.lua         # локальная VR-сессия
+|       |   `-- sv_sessions.lua        # серверное присутствие игроков
+|       |-- backend/
+|       |   `-- cl_openvr.lua           # загрузка DLL и нормализация API
+|       |-- tracking/
+|       |   |-- sh_pose.lua            # значения, validity, преобразования
+|       |   |-- cl_tracking.lua
+|       |   `-- cl_origin.lua          # единственный владелец playspace
+|       |-- input/
+|       |   |-- cl_actions.lua          # logical actions и release
+|       |   `-- cl_bindings.lua         # manifest, mappings, миграции
+|       |-- locomotion/
+|       |   |-- cl_locomotion.lua       # один контроллер CreateMove
+|       |   `-- sv_teleport.lua         # проверяемый server request
+|       |-- network/
+|       |   |-- sh_protocol.lua         # schema и codec
+|       |   |-- cl_replication.lua      # interpolation / resync
+|       |   `-- sv_replication.lua      # validation / interest / relay
+|       |-- render/
+|       |   `-- cl_renderer.lua         # единый владелец stereo pipeline
+|       |-- avatar/
+|       |   |-- cl_avatar.lua           # модели и bone callbacks
+|       |   `-- cl_ik.lua               # solver; FBT выделяется по мере переноса
+|       |-- weapons/
+|       |   |-- cl_weapons.lua          # один visual weapon pose solver
+|       |   `-- sh_profiles.lua         # проверяемые данные, не executable config
+|       |-- interaction/
+|       |   |-- cl_interaction.lua      # выбор цели / presentation
+|       |   |-- sv_pickup.lua           # владение и physics lifecycle
+|       |   `-- sv_doors.lua
+|       |-- ui/
+|       |   |-- cl_menu.lua             # cursor/focus и world-space panels
+|       |   `-- cl_settings.lua
+|       |-- storage/
+|       |   `-- cl_profiles.lua         # schema, миграция, backup
+|       |-- integrations/
+|       |   |-- sv_nxrp.lua             # права и правила gamemode
+|       |   |-- cl_arc9.lua             # только при реальной необходимости
+|       |   `-- sh_glide.lua
+|       |-- compat/
+|       |   `-- sh_legacy_api.lua       # только подтверждённые consumers
+|       `-- diagnostics/
+|           `-- sh_status.lua          # статус, ошибки, bounded counters
+|-- tests/
+|   |-- unit/                          # standalone lua52
+|   |-- fixtures/
+|   `-- engine/                        # явно запускаемые live scenarios
+|-- content/                           # shader sources/build scripts при необходимости
+|-- materials/                         # runtime assets
+|-- models/
+`-- native/                            # только если native source переносится сюда
+```
+
+Имена: ASCII, lowercase/snake_case для путей, `cl_`/`sv_`/`sh_` для realm. Локальные Lua-имена lowerCamelCase согласно стилю проекта. `sh_` означает осознанную загрузку в обоих realms, не разрешение смешивать клиентские и серверные обязанности.
+
+Native module допустимо оставить отдельным репозиторием. В таком случае фиксируем совместимый source SHA, build instructions и hashes релиза, а не копируем случайную DLL в дерево.
+
+## 5. Загрузчик и сборка
+
+Один autorun, один явный manifest. Не используем порядок `file.Find`, числовые папки или приоритет, закодированный символами `!` в имени.
+
+Manifest содержит упорядоченный список путей и realms. Bootstrap проверяет дубли/неизвестные realms; сервер делает `AddCSLuaFile` для shared/client файлов и включает только shared/server. Клиент включает shared/client. Manifest и bootstrap также явно доставляются клиенту.
+
+Файл подсистемы возвращает таблицу функций или factory. На include не запускает VR, не создаёт модели/RT и не активирует gameplay. Engine registrations выполняются явным initialize после сборки; долгоживущие net receivers принадлежат уровню аддона, session hooks принадлежат сессии.
+
+Composition root явно передаёт необходимые зависимости, например `createTracking(backend, origin)`, а не общую таблицу со всеми сервисами. Создание объектов только там, где есть состояние/владение; stateless functions не нуждаются в factory.
+
+Порядок: definitions → backend/services construction → wiring → realm initialization → public API ready. Поздние зависимости обнаруживаются через подходящие engine events/явное подключение, а не единственную проверку global во время include.
+
+Ошибка обязательной подсистемы останавливает и откатывает её initialization. Необязательная интеграция может остаться unavailable с понятной причиной; нельзя продолжать с наполовину работающим обязательным core.
+
+Произвольный hot reload не обещаем. Разработка: явный stop/dispose старого instance, затем контролируемый reload либо перезагрузка карты. AutoRefresh не должен молча создавать второй runtime; повторный bootstrap обязан обнаружить предыдущий instance и корректно завершить его или потребовать restart.
+
+## 6. Владение состоянием
+
+| Состояние | Единственный владелец |
+| --- | --- |
+| Native handles, native capability mapping | Backend |
+| Local start/stop, поколение сессии | Client session |
+| Raw tracking и свежесть устройств | Tracking |
+| Playspace origin и recenter | Origin controller |
+| Logical buttons и release ledger | Input |
+| Stereo RT и render passes | Renderer |
+| Visual hand/weapon transforms | Weapon solver |
+| Avatar models и bone callbacks | Avatar |
+| Server VR membership и session identifiers | Server sessions |
+| Проверенные gameplay poses | Server replication |
+| Held entities и физическое владение | Server pickup |
+| Cursor/focus и захват UI-ввода | UI coordinator |
+
+Не создаём новый общий mutable `g_VR`. Снаружи экспортируется facade `vrmod`; внутренних services в нём нет. Если реальный сторонний consumer требует старые `g_VR` поля, добавляем ограниченный compatibility layer с конкретными тестами, не дублирующий источник состояния.
+
+## 7. Жизненный цикл
+
+Три разных уровня, не одна общая пара Start/Exit:
+
+1. Addon runtime: realm services и долговременные регистрации.
+2. Local VR session: HMD, input, render и локальные ресурсы.
+3. Remote/server presence: отдельное состояние каждого сетевого игрока.
+
+Состояния локальной сессии: `stopped → starting → running → stopping → stopped`. Ошибка запуска означает rollback и возврат в `stopped` с сохранением `lastError`, а не отдельное полуживое состояние. Повторный start возвращает понятный результат; повторный stop безопасен.
+
+Шаги запуска регистрируют cleanup сразу после успешного получения ресурса. Откат и stop выполняют cleanup в обратном порядке, продолжают его после ошибки одного обработчика и записывают ошибки. Частично упавшая операция сама очищает ресурсы, которые не успела передать scope.
+
+`scope` хранит cleanup callbacks и не превращается в универсальный resource framework. Он не умеет освобождать то, для чего engine не предоставляет release API. RT/materials именуем и переиспользуем с ограничением числа конфигураций; не генерируем бесконечно новые имена через `SysTime`.
+
+Каждый timer/async callback связан с поколением сессии. Callback старого запуска ничего не делает после stop/restart. Timer имена включают owner; cleanup удаляет только собственные hooks, callbacks и модели.
+
+До выхода освобождаем input actions, held interactions и cursor focus. Локальная очистка не ждёт net acknowledgement. Выход удалённого игрока не вызывает локальный stop.
+
+Запрос серверного membership асинхронный: локальный renderer не блокируется ожиданием ответа, но gameplay requests запрещены до server acknowledgement. При отказе multiplayer VR выполняется локальный stop с причиной. Offline/single-player не считается обходом серверной авторизации: там также существует server realm.
+
+## 8. Backend и ошибки
+
+Минимальный backend contract: probe/capabilities, initialize/shutdown, display info, pose/action sampling, texture registration/submission и haptics. Конкретные имена уточняются при реализации; это один небольшой adapter, не набор абстрактных классов.
+
+Backend нормализует различия native return values и Lua errors. Публичные операции возвращают `ok, valueOrError`, где error содержит стабильный `code` и диагностический контекст. Не смешиваем `nil`, `false`, строку и thrown error для одного ожидаемого отказа. Programmer errors не маскируем как успешную работу.
+
+Capability negotiation отдельно от version number: проверяем известный контракт/экспорты и явно объявленные возможности. Не принимаем неизвестный модуль только потому, что номер больше; не считаем optional wrappers реализацией native feature.
+
+Lua `pcall/xpcall` не защищает от native crash или бесконечного native wait. Для этого нужны исправления C++, timeouts там, где они возможны, и engine testing.
+
+## 9. Tracking и кадр
+
+Различаем четыре представления: raw runtime pose, world tracking pose, visual pose после IK/weapon adjustment, серверно принятая gameplay pose. Одно не перезаписывает другое.
+
+В контракте pose указываем coordinate space, units, sample sequence/time и validity. Native meters переводятся в Source units в одной точке. Сервер не доверяет клиентскому времени как authoritative clock.
+
+Пропавшее устройство становится invalid, а не сохраняет бессрочно последнюю рабочую позу. Короткое visual удержание возможно отдельно и никогда не продлевает gameplay eligibility. FBT доступен по свежести всех необходимых устройств, а не по наличию ключей в таблице.
+
+Один координатор frame pipeline определяет последовательность tracking → logical input → transforms → visual state → stereo rendering. `CreateMove` работает со своим engine cadence и читает согласованный актуальный sample; не предполагаем совпадения render frames и simulation ticks.
+
+Порядок native wait/submit/render фиксируем по проверенному backend contract и измерениям. Не меняем его ради красивой схемы: от него зависят latency и синхронизация GPU.
+
+Оба глаза используют согласованное состояние кадра; IK и прочие тяжёлые расчёты не повторяются без необходимости. Заимствованные native таблицы документируем как borrowed и копируем только на границах, где нужен snapshot; deep copy каждого кадра не делаем.
+
+## 10. Ввод и интерфейсы
+
+Поток: physical/runtime actions → mapping → logical actions → context arbitration → gameplay/commands. Меню, locomotion и оружие не читают каждый свой несогласованный raw input.
+
+Несколько кнопок для одного action агрегируются; отпускание одной не снимает другую удерживаемую. Release проходит даже после смены focus/context. Stop, смена схемы, отключение устройства и ошибка выполняют release-all.
+
+Отделяем удерживаемое состояние от edge events. Потребитель знает, читает ли snapshot либо consuming event. Это предотвращает повторный use/teleport при разном числе render frames и ticks.
+
+Cursor/focus имеет одного владельца и явные состояния world/menu/text input. Режим ввода не должен позволять непреднамеренный выстрел сквозь меню. Native/OS keyboard injection не входит в обязательный core.
+
+UI показывает состояние и отправляет валидируемые команды. Для NxRP визуальный слой следует `ui-ux` skill; core UI не получает неявную обязательную зависимость на Nx controls.
+
+## 11. Сеть и серверная безопасность
+
+Отдельные версии: addon release, public API, wire protocol, storage schema и native contract. Изменение одного номера не подменяет проверку остальных.
+
+Handshake согласует protocol/features, после чего сервер выдаёт session identifier. Новая сессия инвалидирует пакеты старой. Идентификатор не является секретом или доказательством наличия шлема. Несовместимость отклоняется до gameplay с понятной причиной.
+
+Pose stream: unreliable, bounded payload и frequency. Начало/конец сессии, authoritative transitions и snapshots: reliable по необходимости. Sequence имеет определённые wraparound rules; поздние/повторные пакеты не откатывают состояние.
+
+На каждом входе проверяем:
+
+- Фактического отправителя, membership и разрешённое состояние сессии.
+- Длину/schema, finite numbers, допустимые enums и ranges.
+- Частоту, общий бюджет и свежесть; malformed payload не должен приводить к unbounded allocation.
+- Положение головы/рук относительно authoritative тела, допустимую скорость и reach.
+- Жизнь игрока, оружие, транспорт, ownership, CPPI и gamemode permissions согласно действию.
+- Серверные trace/hull и препятствия там, где это требуется механикой.
+
+Клиент отправляет намерение и ограниченные данные наблюдения, не окончательные damage, ammo, price, arbitrary classname или произвольную разрешённую позицию. Pose validation ограничивает злоупотребления, но не доказывает физическую подлинность движений пользователя.
+
+Pickup проверяет начальный хват, ongoing movement и drop. Телепорт проверяет destination hull, поверхность, маршрут/дальность и разрешения. Muzzle не может легализовать выстрел сквозь стену одним клиентским `IsInWorld`.
+
+Relay поз использует interest management; появление получателя в интересе сопровождается baseline/snapshot, уход очищает устаревшую visual state. Resync ограничен по частоте. Invalid entity при первоначальном join не приводит к окончательной потере presence: восстановление выполняется по session state, не по предположению о порядке spawn.
+
+Проверки для gameplay fail closed. Rate limiting и VR membership не заменяют авторизацию. Net registrations namespaced, например `vrmod2_*`; `net.Receive` не регистрируется заново на каждый local start.
+
+## 12. Render, avatar, оружие
+
+Один владелец stereo pipeline и понятные extension points до/после конкретного pass. Порядок core stages задают прямые вызовы, не предполагаемый порядок исполнения hook IDs.
+
+Render code восстанавливает изменённые состояния и закрывает begun scopes при Lua-ошибке; понятная политика ошибок не должна оставлять игру с испорченным blend/depth/stencil. Recovery не обещает восстановить произвольный state, сломанный чужим native-кодом.
+
+Avatar хранит ID собственных bone callbacks и снимает только их. Смена модели инвалидирует измерения и caches. FBT является режимом одного avatar coordinator, а не вторым независимым владельцем тех же костей.
+
+Weapon solver один: model/profile → one/two-hand pose → visual muzzle. Интеграции подают параметры и ограничения, но не устанавливают конкурирующие prerender hooks. Cache key учитывает модель и значимые изменения attachments/configuration, не только classname.
+
+Convar overrides используются только при доказанной необходимости, запоминают исходное значение и корректно восстанавливают собственное изменение. Если пользователь/другая система уже изменила значение, нельзя слепо перезаписывать его старым snapshot. Конфликты фиксируются диагностикой, а не постоянной борьбой на каждом кадре.
+
+## 13. Настройки и persistence
+
+Разделяем client preference, server policy, calibration/profile data и bindings. Клиентская настройка не расширяет серверный pickup reach или damage.
+
+Каждое сохранение имеет schema version, defaults и валидацию диапазонов. Незнакомая более новая schema не перезаписывается старым кодом. Перед миграцией сохраняется backup; ошибка записи не уничтожает последнюю рабочую конфигурацию. Не объявляем `file.Rename` атомарной операцией без проверки поведения engine/filesystem.
+
+Generated bindings и пользовательские изменения имеют разные владельцы. Миграции идемпотентны, добавляют недостающие mappings и не переписывают всё по умолчанию; destructive reset только явный. Конфигурация JSON не исполняет Lua.
+
+## 14. API и интеграции
+
+`vrmod` является небольшим facade: start/stop/status, capabilities, документированные pose getters и registration нужных extension points. Public API различает local session и remote presence, raw/visual/gameplay poses и realms.
+
+Для нового API используем однозначные namespaced события, например `VRMod2_LocalStarted` и `VRMod2_PlayerJoined`. Старые `VRMod_Start/Exit` при необходимости обслуживает legacy adapter с прежней семантикой. Compatibility добавляем под подтверждённого consumer, не копируем все globals и detours исторических форков.
+
+Внутреннее обязательное выполнение делается прямыми вызовами. Hooks предназначены для внешних уведомлений и явно описанных veto points. Для veto документируем, что именно означает `nil/false/true`; безопасность не зависит от порядка чужих hooks.
+
+Интеграция имеет detect/attach/detach, определённый supported API и cleanup. Недоступный optional addon не ломает core. На vehicle session активен один подходящий adapter, не несколько одновременно. Проверки прав NxRP выполняются серверным адаптером через существующие gamemode mechanisms.
+
+Общие project utilities используем после чтения реализации и проверки load order. Не делаем `misc_addons` скрытой обязательной зависимостью переносимого core. Если конкретная интеграция требует эти helpers, зависимость объявляется явно; не дублируем библиотеку и не включаем postinit вручную.
+
+## 15. Сопровождение и диагностика
+
+Человек должен определить владельца проблемы по пути файла и status output, не восстанавливая архитектуру из десятка hooks.
+
+- Документируем контракт на границе: realm, ownership, units, expected errors, lifecycle.
+- Комментарии объясняют причину/ограничение, не пересказывают Lua.
+- Нет `misc`, `helpers2`, `fix_final`, числовых каталогов и функций с десятком boolean flags.
+- Новый abstraction/helper появляется при реальном повторении либо ясной отдельной ответственности.
+- Не выставляем формальный лимит строк; разделяем смешанные обязанности, не цельную функцию ради метрики.
+- Заимствование фиксирует donor path, revision, license и намеренные изменения в notices/истории изменения.
+- Архитектурные решения и ограничения обновляем в этом документе вместе с реализацией, без дублирующих книг документации.
+
+Диагностика: команда статуса с local/session/native/protocol state, последней ошибкой и недоступными интеграциями; bounded counters для rejected packets и frame timing. Логи rate-limited, без бесконечного spam по кадрам и без записи личных данных по умолчанию. Нет глобальных detours `hook.Call`, `net` и `debug.sethook` в production.
+
+## 16. Проверки и критерии готовности
+
+Standalone tests в `tests/unit/` запускаются через `lua52` из корня; engine scenarios отдельно в `tests/engine/`. Engine-only GLua syntax не выдаём за проверенную стандартным Lua. Моки не доказывают rendering, native interop, physics или звук.
+
+Обязательные наборы:
+
+- Loader: realms, порядок, отсутствие DLL на server/non-VR client, повторный bootstrap.
+- Session: повторный start/stop, ошибка на каждом шаге запуска, cleanup error, stale timer, remote exit.
+- Input: несколько источников action, focus change, driving change, release-all, разный render/tick cadence.
+- Tracking: coordinate transforms, stale poses, потеря устройства, FBT recovery.
+- Protocol: schema/version mismatch, finite checks, лимиты, replay/sequence wrap, reconnect и resync.
+- Gameplay: запрет без прав, стены/reach, pickup ownership и cleanup, teleport hull, invalid weapon/muzzle.
+- Storage: старые/новые/повреждённые schemas, failed write, повторная миграция, сохранение custom bindings.
+- Lifecycle в игре: смерть, respawn, смена модели, транспорт, disconnect, full update.
+- Native: build/ABI smoke test, повторы init/shutdown, ошибки sharing, tracking loss и bounded waits.
+- Performance: frame time, allocation и сетевой fan-out под заданной нагрузкой, а не только средний FPS.
+
+Для каждой функции до реализации фиксируем acceptance criteria. Изменение готово, когда есть реализация, соответствующие проверки, обновлённый контракт при его изменении и честное перечисление непроверенного. Live проверки проводят в контролируемой среде, не на публичном сервере.
+
+## 17. Этапы внедрения
+
+Каждый завершённый milestone фиксируется отдельным Git-коммитом после соответствующих проверок, до перехода к следующему milestone. Коммит содержит только относящиеся к нему изменения; известные ограничения и непроверенные hardware-сценарии указываются явно. Это постоянное правило проекта по запросу пользователя. Детальная процедура находится в `.kilo/skills/vrmod-development/SKILL.md`; push и переписывание истории этим правилом не разрешаются.
+
+### Этап A. Минимальный каркас
+
+Один entrypoint, manifest/bootstrap, API facade, version/config, scope, session и diagnostics. Без переносов всех исходников Catse и без множества пустых feature-модулей.
+
+Готовность: загрузка server/client без native module, понятный unavailable status, тестируемый fake backend, rollback и повторный start/stop. Fake backend используется только явно в tests/dev, не как скрытый production fallback.
+
+### Этап B. Вертикальный VR-срез
+
+Проверенный OpenVR adapter, validity-aware tracking, origin, минимальный input и stereo renderer. Параллельно исправляется/фиксируется native contract; неизвестные DLL не принимаются вслепую.
+
+Готовность: один полноценный контролируемый VR-сеанс, повторный вход, потеря tracking, корректный выход и возврат настроек. До этого не переносим сложное оружие и физику.
+
+### Этап C. Multiplayer foundation
+
+Handshake, server sessions, bounded pose codec, validation, interpolation, baseline/resync и interest management. Затем avatar с адресным cleanup.
+
+Готовность: обычные и VR-клиенты сосуществуют, устаревшие/некорректные пакеты отклоняются, remote lifecycle не ломает local session, full update восстанавливает presentation.
+
+### Этап D. Базовый gameplay
+
+Один locomotion controller, безопасные двери/pickup, базовые SWEP profiles и NxRP permissions. Teleport включается только после собственной server validation, не копированием старого `SetPos` receiver.
+
+Готовность: проверки ownership, reach, препятствий, transitions и cleanup; gameplay rules не обходятся VR-каналом.
+
+### Этап E. Выбранные расширения
+
+Калибровка/presets, remapping wizard, foregrip, нужные transport/SWEP adapters, UI и FBT. Каждое расширение добавляется отдельным проверяемым срезом.
+
+Physical reload, melee, climbing и физический avatar остаются отдельными задачами с собственным server contract и threat model. Не включаются массово ради feature parity Pescorr.
+
+## 18. Контроль архитектурной сложности
+
+Перед новой подсистемой отвечаем:
+
+1. Какую конкретную проблему она решает сейчас?
+2. Кто владеет её состоянием и ресурсами?
+3. Кто имеет право вызвать её из какого realm?
+4. Что происходит при ошибке, stop, reconnect и повторном вызове?
+5. Как проверить её без шлема и что обязательно проверить в игре?
+6. Можно ли сделать это проще без потери корректности?
+
+Если для одной функции нужны container, registry, factory hierarchy и собственная шина событий, сначала упрощаем решение. Надёжность обеспечивается явными контрактами, владельцами и проверками, а не количеством архитектурных слоёв.
+
+## 19. Реализация A/B: текущий срез
+
+Добавлены явный manifest/bootstrap, public facade, config/version, scoped cleanup, local session, legacy OpenVR adapter, tracking/origin, минимальные SteamVR bindings/logical input и stereo renderer. Server realm загружает только shared definitions и facade; native module на сервере не нужен.
+
+Это **локальный presentation preview**, а не этапы C/D. Handshake, сетевые позы, avatar IK, locomotion и игровые взаимодействия ещё не реализованы. Во время preview desktop movement/buttons подавляются, VR actions не превращаются в `+attack`/`+use`. Совместимый `vrmod.IsPlayerInVR` для существующего NxRP SprintLimiter возвращает `false` в обоих realms до реализации серверного membership. Локальную активность проверяют через `vrmod.IsActive()`.
+
+### Команды
+
+- `vrmod2_probe`: загрузить/проверить native exports без native Init.
+- `vrmod2_start`: запустить локальный preview.
+- `vrmod2_stop`: остановить preview; повторный вызов безопасен.
+- `vrmod2_recenter`: совместить горизонтальную позицию HMD и направление с игроком.
+- `vrmod2_status`: вывести состояние, ошибки, tracking и render counters.
+- `F8` либо exit action контроллера: аварийный выход. Контроллерный выход не зависит от фокуса окна.
+
+`vrmod2_scale` и `vrmod2_resolution` применяются на следующий запуск; `vrmod2_nearz`, `vrmod2_mirror`, `vrmod2_markers` управляют текущим отображением. Размер ограничен 2048 на ось одного глаза; viewport использует реальные размеры выделенного RT, которые Source может округлять. Это защитный предел preview, не оптимальный профиль для любого шлема.
+
+### Ограничения native backend
+
+В игре проверен Windows x64 module 21, SHA-256 `38795D7CA9A25ECD34BBBB557ACDBB3CA947B241DBFA6E554CA6B54C8EFA4155`. Он совпадает с приложенным артефактом reference module, но не является доказанно воспроизводимой сборкой текущих исходников version 23. Другие платформы/артефакты live не проверены.
+
+Legacy API требует новую текстуру при каждом init/shutdown и не умеет зарегистрировать уже существующий RT. Поэтому доступны максимум **четыре попытки sharing на время жизни клиентского Lua realm**, включая неудачные. Ledger сохраняется при контролируемом reload аддона; новый realm получает отдельный namespace, чтобы не захватить старый cached RT. Исчерпание бюджета требует перезапуска Garry’s Mod. Unlimited restart с ограниченной памятью требует изменения native API, не Lua-workaround.
+
+Если неизвестно, был ли потреблён texture hook после ошибки sharing, backend помечается restart-required. `Shutdown` не считается доказанным способом отменить такой hook. Native wait/GPU busy-wait не имеют гарантированного timeout; Lua не может исправить зависание внутри DLL. Это остающиеся native-ограничения, а не выполненные гарантии надёжности.
+
+Перед новым `GetPoses` очищается ранее возвращённая внешняя таблица: valid entries заполняются заново, потерянные устройства не сохраняются как старые ключи. Это устраняет stale-table поведение проверенного пути, но не заменяет исправления native error/validity API. При потере HMD изображение очищается, input освобождается; после пяти секунд отсутствия HMD сессия завершается.
+
+### Проверки и обслуживание
+
+Standalone suites запускаются из корня:
+
+```text
+lua52 tests/unit/session_test.lua
+lua52 tests/unit/actions_test.lua
+lua52 tests/unit/pipeline_test.lua
+lua52 tests/unit/renderer_test.lua
+lua52 tests/unit/runtime_test.lua
+```
+
+Live проверены загрузка client/server, отсутствие native load на сервере, старт/stop/restart, HMD и оба контроллера, оба eye passes, recenter и удаление session hooks. Изображение проверено по desktop mirror; это не независимая оценка комфорта/калибровки в шлеме. Краткая потеря поз проверена инъекцией пустых samples на границе backend и восстановлением, не физическим отключением устройств.
+
+Disposed facade отклоняет mutating calls, native session имеет единственного владельца, неудачный Shutdown сохраняет ownership до перезапуска процесса. Перезапуск/выгрузка внутри активного render callback запрещены; Stop может инвалидировать сессию, но текущий RT stack сначала корректно разматывается. В игре дополнительно проверены отказ старому facade при работающем новом runtime и отказ dispose из уведомления перехода сессии без потери cleanup.
+
+После сообщения пользователя о мерцании исправлен пропущенный `return true` из внешнего RenderScene: renderer теперь владеет сценой и рисует desktop mirror сам, без третьего обычного world pass. Для глаз явно отключены engine postprocess/bloomtone. На время preview применяется `gmod_mcore_test=0`, как в оригинале Catse; renderer ждёт фактического применения команды, а cleanup восстанавливает исходное значение и учитывает ещё не выполненную очередь. Это исправления конкретных отличий pipeline; устранение субъективного мерцания в шлеме не доказывается standalone tests или одним mirror screenshot.
+
+После сбоя SteamVR при screenshot обнаружены выходящие за `[0,1]` submission UVs и последующее падение compositor на создании текстуры. Асимметрия перенесена в `RenderView.offcenter`, а UV теперь соответствуют ровно двум половинам atlas; backend дополнительно отвергает небезопасные bounds. Оптическая эквивалентность проверяется математически и отдельной offscreen engine fixture `tests/engine/projection_probe.lua`, без запуска VR. Повторная успешная SteamVR screenshot после восстановления runtime этим не подтверждается.
+
+Для текущего listen-server development есть явная fixture `tests/engine/load_from_disk.lua`. Она компилирует локальные Lua-файлы в scoped environment, не заменяя глобальный `include`. Это обход подтверждённого dev-cache поведения mounted GMA: `file.Read` уже видит новый файл, а обычный `include` ещё исполняет старый chunk. Fixture не входит в autorun и не поставляется как production loader. Проверенная процедура и native pitfalls описываются в `.kilo/skills/vrmod-development/SKILL.md`.

@@ -1,0 +1,64 @@
+===============================================
+>>>__ NO SPACES FOR TABULATION, TABS ONLY __<<<
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+UTF-8 without Byte Order Mark (BOM). Unix line endings (\n, not \r\n). If you are an agent, do not convert CRLF to LF, ensure current line endings in the file are preserved.
+
+
+Use default lua syntax (-- for comments, ~ for not, ~= for not equal, etc).
+Use of 'continue' is allowed.
+
+
+Stick to lowerCamelCase. Use CamelCase if you wish when appropriate (global shit).
+
+
+'pl' instead of 'ply'
+
+
+When brackets become too complicated, separate by lines:
+
+math.min(
+	1,
+	math.ceil(
+		math.lg(1^100) * math.sin(x / math.pi * 4)
+	)
+)
+
+
+Don't repeat yourself. Use functions, not copy-pasting.
+This saves your time and helps to avoid bugs.
+
+
+Don't name your variables like shit.
+
+
+Don't do this shit unless reasonable:
+
+	function test ( what, the, fuck )
+		print ( fuck, the, what )
+	end
+
+This is how you write it properly:
+
+	function test(this, is, good)
+		print(this, is, good)
+	end
+
+
+Don't use `module('mymodule')` thing, simply do this:
+
+	mymodule = {}
+
+	function mymodule.myfunction()
+		print(123)
+	end
+
+
+Don't leave 999999999 newlines at the end of the file. One newline is fine.
+There shouldn't be any extra spaces at line endings and in empty lines. If you can't manage this yourself, and your editor does not clean this stuff up, switch to another editor.
+
+
+Do not use k-v or other generic names for `in pairs` loop variables. For example, if you are iterating over players, the variable should be named 'pl' instead of 'v'.
+
+If you are an agent, refer to AGENTS.md as well.
