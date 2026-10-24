@@ -32,9 +32,22 @@ The user requires a Git commit for every completed milestone in this project. Th
 
 ## Current Boundaries
 
-As of 2026-10-24, A/B is a local preview only. No authoritative membership, pose networking, locomotion, avatar IK, pickup, damage or VR weapon actions. `vrmod.IsPlayerInVR` deliberately returns false for the existing NxRP consumer; `vrmod.IsActive()` reports the local session. Do not expand gameplay eligibility via client state.
+As of 2026-10-24, version 0.2 adds standard-command smooth locomotion to the A/B preview. There is still no authoritative VR membership, pose networking, avatar IK, pickup, damage or VR weapon actions. `vrmod.IsPlayerInVR` deliberately returns false for the existing NxRP consumer; `vrmod.IsActive()` reports the local session. Do not expand gameplay eligibility via client state.
 
 Public commands: `vrmod2_probe`, `vrmod2_start`, `vrmod2_stop`, `vrmod2_recenter`, `vrmod2_status`. F8 and the controller exit action stop preview. A repeated start must be rejected; repeated stop must be safe.
+
+## Smooth Locomotion
+
+- Left stick moves relative to HMD yaw; right stick X turns continuously. Right A jumps on Touch/Index/Cosmos, right trackpad click on Vive/WMR.
+- Use ordinary CUserCmd movement/buttons. Do not teleport the player, inject velocity, grant sprint/noclip or bypass gamemode permissions.
+- Full walk input uses min(GetWalkSpeed,GetMaxSpeed). Radial deadzone caps diagonal speed. `vrmod2_deadzone` defaults .15; `vrmod2_turn_rate` defaults 90 degrees/sec.
+- Turn origin around the actual HMD world pivot. A room-scale offset must not make the head orbit. Rebase cached world poses without advancing sample time/sequence, or turning can resurrect stale tracking.
+- Apply turning once per nonzero command using simulation tick interval, not both render and CreateMove cadences. Held jump remains an ordinary IN_JUMP level.
+- Gate input at sample and command time: window focus, closed GameUI/cursor, fresh HMD, alive/unfrozen player, no vehicle, MOVETYPE_WALK. Missing left/right controller tracking separately removes walk/turn+jump.
+- A focused GMod window is required for movement; editor focus may leave HMD display active but intentionally suppress input.
+- Stop removes the owned locomotion hook, clears all axes/button state and resets command deduplication. No controller inputs dispatch firing/use yet.
+
+Bindings v2 migrates existing v1 files into a separate directory. Old files stay untouched; other mappings/parameters survive; the explicitly requested A/click jump replaces just that component. Existing valid v2 files stay untouched. Test duplicate jump sources, malformed legacy data, partial writes and repeated migration. Do not delete user DATA bindings as a debugging shortcut.
 
 ## Verified Native Artifact
 
@@ -130,7 +143,7 @@ Window focus gates ordinary logical input, not the headset image; otherwise the 
 
 ## Validation
 
-Run all current standalone suites under `tests/unit/` using lua52: `session_test.lua`, `actions_test.lua`, `pipeline_test.lua`, `renderer_test.lua`, `runtime_test.lua`. These cover scoped cleanup, input/storage, loader/backend, render reentrancy and disposed-runtime/native ownership. Add a regression when finding a lifecycle bug rather than trusting one successful start.
+Run all current standalone suites under `tests/unit/` using lua52: `session_test.lua`, `actions_test.lua`, `pipeline_test.lua`, `renderer_test.lua`, `runtime_test.lua`, `input_axes_test.lua`, `locomotion_test.lua`, `locomotion_integration_test.lua`. These cover scoped cleanup, input/storage, loader/backend, render reentrancy, disposed-runtime/native ownership and command locomotion. Add a regression when finding a lifecycle bug rather than trusting one successful start.
 
 Live checks:
 

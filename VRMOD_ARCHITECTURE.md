@@ -380,7 +380,7 @@ Physical reload, melee, climbing и физический avatar остаются
 
 Добавлены явный manifest/bootstrap, public facade, config/version, scoped cleanup, local session, legacy OpenVR adapter, tracking/origin, минимальные SteamVR bindings/logical input и stereo renderer. Server realm загружает только shared definitions и facade; native module на сервере не нужен.
 
-Это **локальный presentation preview**, а не этапы C/D. Handshake, сетевые позы, avatar IK, locomotion и игровые взаимодействия ещё не реализованы. Во время preview desktop movement/buttons подавляются, VR actions не превращаются в `+attack`/`+use`. Совместимый `vrmod.IsPlayerInVR` для существующего NxRP SprintLimiter возвращает `false` в обоих realms до реализации серверного membership. Локальную активность проверяют через `vrmod.IsActive()`.
+Первый срез 0.1 был **локальным presentation preview**, без handshake, сетевых поз, avatar IK, locomotion и игровых взаимодействий. Добавление обычного движения в 0.2 описано ниже, в разделе 20; это не означает завершения этапов C/D. Desktop buttons подавляются, VR actions не превращаются в `+attack`/`+use`. Совместимый `vrmod.IsPlayerInVR` для существующего NxRP SprintLimiter возвращает `false` в обоих realms до реализации серверного membership. Локальную активность проверяют через `vrmod.IsActive()`.
 
 ### Команды
 
@@ -424,3 +424,32 @@ Disposed facade отклоняет mutating calls, native session имеет е�
 После сбоя SteamVR при screenshot обнаружены выходящие за `[0,1]` submission UVs и последующее падение compositor на создании текстуры. Асимметрия перенесена в `RenderView.offcenter`, а UV теперь соответствуют ровно двум половинам atlas; backend дополнительно отвергает небезопасные bounds. Оптическая эквивалентность проверяется математически и отдельной offscreen engine fixture `tests/engine/projection_probe.lua`, без запуска VR. Повторная успешная SteamVR screenshot после восстановления runtime этим не подтверждается.
 
 Для текущего listen-server development есть явная fixture `tests/engine/load_from_disk.lua`. Она компилирует локальные Lua-файлы в scoped environment, не заменяя глобальный `include`. Это обход подтверждённого dev-cache поведения mounted GMA: `file.Read` уже видит новый файл, а обычный `include` ещё исполняет старый chunk. Fixture не входит в autorun и не поставляется как production loader. Проверенная процедура и native pitfalls описываются в `.kilo/skills/vrmod-development/SKILL.md`.
+
+## 20. Milestone: базовый locomotion 0.2
+
+По запросу пользователя добавлен отдельный вертикальный срез обычного движения до реализации собственного pose networking. Используются стандартные CUserCmd: сервер и gamemode по-прежнему определяют скорость, ускорение, коллизии и возможность прыжка. Нет `SetPos`, принудительной velocity, client-side noclip или предоставления VR membership.
+
+- Левый stick: аналоговое smooth movement относительно горизонтального направления HMD. Величина диагонального ввода ограничена единицей.
+- Правый stick X: smooth turning, положительный X поворачивает вправо. Скорость задаёт `vrmod2_turn_rate`, по умолчанию 90 градусов/сек.
+- Deadzone задаёт `vrmod2_deadzone`, по умолчанию .15; ход использует radial deadzone, поворот одномерную.
+- Правая A: обычный `IN_JUMP` на Touch/Index/Cosmos. Для Vive/WMR fallback: click правого trackpad.
+- Максимальное полное отклонение stick использует минимум `GetWalkSpeed()` и `GetMaxSpeed()` игрока, не меняя серверные настройки.
+- Origin вращается вокруг текущего HMD, не вокруг ног; tracking rebase сохраняет исходное время sample. Поворот считается по tick interval, повторный или нулевой command не добавляет его второй раз.
+- При потере фокуса, открытом GameUI/cursor, stale HMD, смерти, freeze или неподдерживаемом movetype ввод не двигает игрока. Отсутствие левой руки снимает walk, правой руки turn/jump.
+- Поддерживается только обычный `MOVETYPE_WALK`, без transport/noclip adapters. Room-scale body-follow/collision, sprint, teleport, weapons и interaction остаются отдельными задачами.
+
+Контекст проверяется и при sampling, и в CreateMove. Logical input владеет независимыми snapshots осей; никакие borrowed native tables не удерживаются потребителями. Выход освобождает axes/buttons, снимает только собственный CreateMove hook и очищает command deduplication.
+
+Bindings v2 добавляет восьмой action `boolean_jump`. Миграция сохраняет файлы v1 и остальные пользовательские mappings, намеренно назначая выбранный A/click на jump согласно запросу пользователя. Уже существующие валидные v2 не перезаписываются. Некорректная legacy-конфигурация не сбрасывается молча. Новые defaults оставляют joystick shaping deadzone коду locomotion; перенесённые пользовательские deadzones сохраняются.
+
+Дополнительные проверки:
+
+```text
+lua52 tests/unit/input_axes_test.lua
+lua52 tests/unit/locomotion_test.lua
+lua52 tests/unit/locomotion_integration_test.lua
+```
+
+Математика и mocked CreateMove не доказывают физическое нажатие A или комфорт плавного поворота в шлеме. Live проверка native manifest/actions, command masks и серверного движения описывается отдельно по фактическому результату.
+
+В live-сессии 24 октября 2026 проверены client/server загрузка 0.2, отсутствие native module на сервере, успешный старт VR, HMD и обе руки, восемь native actions с boolean jump и привязка Touch right A. `vrclient_gmod.txt` подтвердил SetActionManifest на bindings v2. За трёхсекундное окно сервер получил 200 ненулевых команд, максимальный вектор движения около 180 units/sec при walk/max speed 180, перемещение тела около 525 units; attack/use не наблюдались. Jump-команд в этом окне не было: физическое нажатие A и комфорт поворота не считаются этим проверенными. Восемь standalone suites прошли.

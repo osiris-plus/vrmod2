@@ -98,7 +98,7 @@ local stored, encoded, writes = {}, {}, {}
 local serial = 0
 local failWrite, throwWrite, corruptRead
 file = {
-	CreateDir = function(path) assert(path == "vrmod2/bindings_v1") end,
+	CreateDir = function(path) assert(path == "vrmod2/bindings_v2") end,
 	Exists = function(path, realm) assert(realm == "DATA") return stored[path] ~= nil end,
 	Read = function(path, realm)
 		assert(realm == "DATA")
@@ -122,12 +122,12 @@ util = {
 	JSONToTable = function(text) return encoded[text] end
 }
 local ensureBindings = dofile("lua/vrmod2/input/cl_bindings.lua")
-local manifestPath = "vrmod2/bindings_v1/action_manifest.txt"
+local manifestPath = "vrmod2/bindings_v2/action_manifest.txt"
 local ready, path = ensureBindings()
 assert(ready and path == manifestPath and #writes == 6)
 assert(writes[6] == manifestPath, "manifest is generated after controller files")
 local manifest = encoded[stored[path]]
-assert(#manifest.actions == 7 and #manifest.actions < 64)
+assert(#manifest.actions == 8 and #manifest.actions < 64)
 assert(#manifest.action_sets == 2 and #manifest.default_bindings == 5)
 local knownActions = {}
 for _, action in ipairs(manifest.actions) do knownActions[action.name] = true end
@@ -135,14 +135,21 @@ assert(not knownActions["/actions/base/in/hmd"])
 
 for _, binding in ipairs(manifest.default_bindings) do
 	assert(not binding.binding_url:find("/", 1, true), "binding URLs are relative to manifest")
-	local controller = encoded[stored["vrmod2/bindings_v1/" .. binding.binding_url]]
+	local controller = encoded[stored["vrmod2/bindings_v2/" .. binding.binding_url]]
 	assert(controller.controller_type == binding.controller_type)
 	assert(#controller.bindings["/actions/base"].poses == 2)
-	assert(#controller.bindings["/actions/main"].sources == 5)
+	local jumpCount = 0
 
 	for _, input in ipairs(controller.bindings["/actions/main"].sources) do
 		for _, component in pairs(input.inputs) do assert(knownActions[component.output]) end
+		if input.inputs.click and input.inputs.click.output == "/actions/main/in/boolean_jump" then
+			jumpCount = jumpCount + 1
+			local fallback = binding.controller_type == "vive_controller" or binding.controller_type == "holographic_controller"
+			assert(input.path == "/user/hand/right/input/" .. (fallback and "trackpad" or "a"))
+		end
+		if input.mode == "joystick" then assert(input.parameters.deadzone_pct == "0") end
 	end
+	assert(jumpCount == 1)
 end
 
 assert(ensureBindings())
@@ -174,5 +181,52 @@ assert(ensureBindings())
 encoded[stored[manifestPath]].actions[1].type = "boolean"
 ready, err = ensureBindings()
 assert(not ready and err.code == "bindings_invalid")
+
+-- Build a customized seven-action v1 snapshot, then migrate without touching it.
+stored = {}
+writes = {}
+assert(ensureBindings())
+local legacy = {}
+for path, text in pairs(stored) do legacy[path:gsub("bindings_v2", "bindings_v1")] = text end
+local oldManifest = encoded[legacy["vrmod2/bindings_v1/action_manifest.txt"]]
+table.remove(oldManifest.actions, 8)
+for path, text in pairs(legacy) do
+	local binding = encoded[text]
+	if binding.bindings then
+		local sources = binding.bindings["/actions/main"].sources
+		for index = #sources, 1, -1 do
+			if sources[index].inputs.click and sources[index].inputs.click.output == "/actions/main/in/boolean_jump" then
+				table.remove(sources, index)
+			end
+		end
+		binding.name = "User custom"
+		sources[3].parameters.deadzone_pct = "23"
+		if binding.controller_type == "oculus_touch" then
+			table.insert(sources, {path = "/user/hand/right/input/a", mode = "button",
+				inputs = {click = {output = "/actions/main/in/boolean_use"}, touch = {output = "/actions/main/in/boolean_primaryfire"}}})
+		end
+	end
+end
+stored = legacy
+writes = {}
+assert(ensureBindings())
+assert(#writes == 6)
+for path, text in pairs(legacy) do
+	if path:find("bindings_v1", 1, true) then assert(stored[path] == text) end
+end
+local touchPath = "vrmod2/bindings_v2/vrmod_bindings_oculus_touch.txt"
+local migrated = encoded[stored[touchPath]]
+assert(migrated.name == "User custom")
+assert(migrated.bindings["/actions/main"].sources[3].parameters.deadzone_pct == "23")
+local a = migrated.bindings["/actions/main"].sources[6]
+assert(a.inputs.click.output == "/actions/main/in/boolean_jump")
+assert(a.inputs.touch.output == "/actions/main/in/boolean_primaryfire")
+local oldTouch = encoded[stored[touchPath:gsub("bindings_v2", "bindings_v1")]]
+assert(oldTouch.bindings["/actions/main"].sources[6].inputs.click.output == "/actions/main/in/boolean_use")
+assert(ensureBindings() and #writes == 6)
+stored[touchPath] = nil
+stored[touchPath:gsub("bindings_v2", "bindings_v1")] = "corrupt"
+ready, err = ensureBindings()
+assert(not ready and err.code == "bindings_invalid" and err.preserved and #writes == 6)
 
 print("actions_test: passed (logical input and mocked bindings storage)")

@@ -1,5 +1,5 @@
 return function(origin)
-	local poses, rawHmd = {}, nil
+	local poses, rawSamples = {}, {}
 	local sampledAt, sequence = 0, 0
 	local tracking = {}
 
@@ -14,24 +14,34 @@ return function(origin)
 	end
 
 	function tracking.clear()
-		poses, rawHmd = {}, nil
+		poses, rawSamples = {}, {}
 		sampledAt = 0
+	end
+
+	function tracking.rebase(scale)
+		poses = {}
+
+		for _, name in ipairs({ "hmd", "pose_lefthand", "pose_righthand" }) do
+			local raw = rawSamples[name]
+
+			if raw then
+				local pos, ang = origin.transform(raw.pos, raw.ang, scale)
+				poses[name] = { pos = pos, ang = ang, sequence = sequence, sampledAt = sampledAt, space = "world", valid = true }
+			end
+		end
 	end
 
 	function tracking.update(rawPoses, scale)
 		sequence = sequence + 1
 		sampledAt = SysTime()
-		poses, rawHmd = {}, nil
+		rawSamples = {}
 
 		for _, name in ipairs({ "hmd", "pose_lefthand", "pose_righthand" }) do
 			local raw = rawPoses[name]
-
-			if valid(raw) then
-				local pos, ang = origin.transform(raw.pos, raw.ang, scale)
-				poses[name] = { pos = pos, ang = ang, sequence = sequence, sampledAt = sampledAt, space = "world", valid = true }
-				if name == "hmd" then rawHmd = { pos = Vector(raw.pos), ang = Angle(raw.ang) } end
-			end
+			if valid(raw) then rawSamples[name] = { pos = Vector(raw.pos), ang = Angle(raw.ang) } end
 		end
+
+		tracking.rebase(scale)
 	end
 
 	-- Internal borrowed frame access; facade returns independent copies.
@@ -48,7 +58,7 @@ return function(origin)
 
 	function tracking.getRawHmd()
 		if not tracking.peek("hmd") then return nil end
-		return rawHmd
+		return rawSamples.hmd
 	end
 
 	return tracking

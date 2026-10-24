@@ -25,14 +25,20 @@ local function initialize(definitions, lifetime, runtime, operations, registry)
 		local backend = definitions.backend()
 		local origin = definitions.origin()
 		local tracking = definitions.tracking(origin)
+		local locomotion = definitions.locomotion()
 		local exitRequested = false
 		local actions = definitions.actions(function(name, value)
-			-- Presentation-only stage: never issue +attack/+use or network gameplay.
+			-- Buttons are logical state; movement uses ordinary CUserCmd below.
+			-- Never dispatch +attack/+use or custom authoritative requests here.
 			if name == "boolean_exit" and value then exitRequested = true end
 			hook.Run("VRMod2_Action", name, value)
 		end)
 		local manifestPath
 		local sessionScale
+		local function inputEnabled()
+			return system.HasFocus() and not gui.IsGameUIVisible() and not vgui.CursorVisible()
+		end
+
 		local function updateFrame()
 			local pl = LocalPlayer()
 			if not IsValid(pl) then return false, { code = "player_unavailable", message = "Local player disappeared" } end
@@ -42,12 +48,64 @@ local function initialize(definitions, lifetime, runtime, operations, registry)
 			origin.follow(pl)
 			tracking.update(poses, sessionScale)
 			local sources = {}
+			local axes = {}
+			local leftTracked = tracking.peek("pose_lefthand") ~= nil
+			local rightTracked = tracking.peek("pose_righthand") ~= nil
 
 			for name, value in pairs(inputs) do
-				if type(value) == "boolean" then sources[name] = { action = name, value = value } end
+				if type(value) == "boolean" then
+					if name == "boolean_jump" and not rightTracked then value = false end
+					sources[name] = { action = name, value = value }
+				end
 			end
 
-			return actions.update(sources, system.HasFocus() and tracking.peek("hmd") ~= nil)
+			if leftTracked then axes.vector2_walkdirection = inputs.vector2_walkdirection end
+			if rightTracked then axes.vector2_smoothturn = inputs.vector2_smoothturn end
+			return actions.update(sources, inputEnabled() and tracking.peek("hmd") ~= nil, axes)
+		end
+
+		local function move(cmd)
+			cmd:ClearButtons()
+			cmd:ClearMovement()
+			local pl = LocalPlayer()
+			local rawHmd = tracking.getRawHmd()
+
+			if not inputEnabled() or not rawHmd or not IsValid(pl) or not pl:Alive()
+				or pl:InVehicle() or pl:IsFrozen() or pl:GetMoveType() ~= MOVETYPE_WALK then
+				locomotion.reset()
+				return
+			end
+
+			local walkX, walkY = actions.getAxis("vector2_walkdirection")
+			local turnX = actions.getAxis("vector2_smoothturn")
+			local rightTracked = tracking.peek("pose_righthand") ~= nil
+			if not tracking.peek("pose_lefthand") then walkX, walkY = 0, 0 end
+			if not rightTracked then turnX = 0 end
+			local movement = locomotion.step(cmd:CommandNumber(), {
+				walkX = walkX, walkY = walkY, turnX = turnX,
+				jump = rightTracked and actions.getState("boolean_jump")
+			}, {
+				speed = math.min(pl:GetWalkSpeed(), pl:GetMaxSpeed()),
+				deadzone = config.deadzone:GetFloat(), turnRate = config.turnRate:GetFloat()
+			}, engine.TickInterval())
+
+			origin.follow(pl)
+			local headPos = origin.transform(rawHmd.pos, rawHmd.ang, sessionScale)
+			origin.turn(movement.yawDelta, headPos)
+			tracking.rebase(sessionScale)
+			local hmd = tracking.peek("hmd")
+			if not hmd then return end
+
+			cmd:SetViewAngles(Angle(math.max(-89, math.min(89, hmd.ang.p)), hmd.ang.y, 0))
+			cmd:SetForwardMove(movement.forwardMove)
+			cmd:SetSideMove(movement.sideMove)
+			local buttons = 0
+			if movement.forwardMove > 0 then buttons = bit.bor(buttons, IN_FORWARD) end
+			if movement.forwardMove < 0 then buttons = bit.bor(buttons, IN_BACK) end
+			if movement.sideMove > 0 then buttons = bit.bor(buttons, IN_MOVERIGHT) end
+			if movement.sideMove < 0 then buttons = bit.bor(buttons, IN_MOVELEFT) end
+			if movement.jump then buttons = bit.bor(buttons, IN_JUMP) end
+			cmd:SetButtons(buttons)
 		end
 
 		renderer = definitions.renderer(backend, definitions.projection, config, tracking, updateFrame,
@@ -69,6 +127,8 @@ local function initialize(definitions, lifetime, runtime, operations, registry)
 					return false, { code = "config_invalid", message = "vrmod2_scale must be finite and between 10 and 100" }
 				end
 				origin.reset(LocalPlayer())
+				locomotion.reset()
+				scope.defer("locomotion", locomotion.reset)
 				scope.defer("tracking", tracking.clear)
 				scope.defer("input", function()
 					local ok, err = actions.releaseAll()
@@ -78,12 +138,11 @@ local function initialize(definitions, lifetime, runtime, operations, registry)
 			end },
 			{ name = "texture", start = renderer.prepare },
 			{ name = "frame", start = function(scope, generation)
-				-- Stage B is a local preview: desktop input must not fire/use behind it.
-				scope.defer("preview input guard", function() hook.Remove("CreateMove", "vrmod2.preview") end)
-				hook.Add("CreateMove", "vrmod2.preview", function(cmd)
+				-- Standard movement/jump only; server gamemode/physics remain authoritative.
+				scope.defer("locomotion hook", function() hook.Remove("CreateMove", "vrmod2.locomotion") end)
+				hook.Add("CreateMove", "vrmod2.locomotion", function(cmd)
 					if not session.isCurrent(generation) then return end
-					cmd:ClearButtons()
-					cmd:ClearMovement()
+					move(cmd)
 				end)
 				return renderer.install(scope, generation)
 			end }
@@ -107,7 +166,7 @@ local function initialize(definitions, lifetime, runtime, operations, registry)
 		operations.status = function()
 			local status = session.getStatus()
 			status.realm, status.stage, status.release = "client", version.stage, version.release
-			status.gameplay, status.protocol = false, version.protocol
+			status.gameplay, status.protocol = true, version.protocol
 			status.render = renderer.status()
 			status.native = backend.status()
 			status.tracking = {
@@ -116,6 +175,7 @@ local function initialize(definitions, lifetime, runtime, operations, registry)
 				right = tracking.peek("pose_righthand") ~= nil
 			}
 			status.input = actions.status()
+			status.locomotion = { direction = "hmd", turnRate = config.turnRate:GetFloat(), deadzone = config.deadzone:GetFloat() }
 			return status
 		end
 
@@ -169,7 +229,7 @@ local function initialize(definitions, lifetime, runtime, operations, registry)
 	lifetime.defer("shutdown hook", function() hook.Remove("ShutDown", "vrmod2.shutdown") end)
 	hook.Add("ShutDown", "vrmod2.shutdown", function() runtime.dispose() end)
 
-	print("[VRMod2] " .. version.release .. " loaded (" .. (CLIENT and "client" or "server") .. ", local preview only)")
+	print("[VRMod2] " .. version.release .. " loaded (" .. (CLIENT and "client" or "server") .. ", local locomotion; no VR pose networking)")
 	vrmod = api
 	rawset(registry, "vrmod2.runtime", runtime)
 	return true
