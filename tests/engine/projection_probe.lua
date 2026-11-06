@@ -1,6 +1,6 @@
 -- Explicit engine-only offscreen projection diagnostic. No native VR calls.
 assert(CLIENT and vrmod and not vrmod.IsActive(), "Stop VR before testing projection")
-local target = GetRenderTarget("vrmod2_projection_probe", 512, 512)
+local target = GetRenderTarget("vrmod2_projection_probe_atlas", 1024, 512)
 local position = LocalPlayer():EyePos()
 local angles = Angle(0, 0, 0)
 local phase, captured
@@ -20,7 +20,7 @@ local window = display.eyes[1].window
 
 hook.Add("PostDrawOpaqueRenderables", "vrmod2.test_projection", function(_, skybox, skybox3D)
 	if not phase or captured or skybox or skybox3D then return end
-	if render.GetViewSetup().origin:DistToSqr(position) > .01 then return end
+	if render.GetViewSetup(true).origin:DistToSqr(position) > .01 then return end
 	captured = true
 	local center = position + angles:Forward() * 100
 	local samples = {}
@@ -47,7 +47,12 @@ hook.Add("RenderScene", "vrmod2.test_projection", function()
 		for _, mode in ipairs({
 			{ name = "symmetric" },
 			{ name = "pixels_identity", offcenter = { left = 0, right = 512, top = 0, bottom = 512 } },
-			{ name = "vrmod_window", offcenter = {
+			{ name = "symmetric_atlas", x = 512 },
+			{ name = "vrmod_window", fov = display.eyes[1].fov, aspect = display.eyes[1].aspect, offcenter = {
+				left = window.left * 512, right = window.right * 512,
+				top = window.top * 512, bottom = window.bottom * 512
+			} },
+			{ name = "vrmod_window_atlas", x = 512, fov = display.eyes[1].fov, aspect = display.eyes[1].aspect, offcenter = {
 				left = window.left * 512, right = window.right * 512,
 				top = window.top * 512, bottom = window.bottom * 512
 			} }
@@ -56,7 +61,7 @@ hook.Add("RenderScene", "vrmod2.test_projection", function()
 			render.Clear(0, 0, 0, 255, true, true)
 			render.RenderView({
 				origin = position, angles = angles,
-				x = 0, y = 0, w = 512, h = 512, fov = 90, aspect = 1,
+				x = mode.x or 0, y = 0, w = 512, h = 512, fov = mode.fov or 90, aspect = mode.aspect or 1,
 				drawhud = false, drawviewmodel = false, drawmonitors = false,
 				dopostprocess = false, bloomtone = false, offcenter = mode.offcenter
 			})
@@ -76,7 +81,18 @@ hook.Add("RenderScene", "vrmod2.test_projection", function()
 		assert(math.abs(shifted.center.x - (baseline.center.x - .2 * halfX)) < .05, "Wrong horizontal offset sign")
 		assert(math.abs(shifted.center.y - (baseline.center.y + .1 * halfY)) < .05, "Wrong vertical offset sign")
 		assert(math.abs(shifted.up.y - (baseline.up.y + .1 * halfY)) < .05, "Vertical image was flipped")
+		local atlasBase, atlasShift = results.symmetric_atlas, results.vrmod_window_atlas
+		assert(atlasBase and atlasShift, "Missing right-eye viewport samples")
+
+		for _, name in ipairs({ "center", "right", "up" }) do
+			assert(math.abs((atlasShift[name].x - atlasBase[name].x) - (shifted[name].x - baseline[name].x)) < .05,
+				"Right viewport changed horizontal optical projection")
+			assert(math.abs((atlasShift[name].y - atlasBase[name].y) - (shifted[name].y - baseline[name].y)) < .05,
+				"Right viewport changed vertical optical projection")
+		end
+
 		print("[VRMod2 projection probe] PASS: engine pixel offcenter matches OpenVR optical-axis shift")
+		print("[VRMod2 projection probe] PASS: right atlas viewport preserves eye-relative offcenter")
 	end, debug.traceback)
 
 	phase = nil

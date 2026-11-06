@@ -253,7 +253,7 @@ return function(backend, project, config, tracking, updateFrame, onFault, isCurr
 			textureLimit = 4,
 			restartRequired = ledger.poisoned,
 			threadedRendering = multicore and multicore:GetBool() or false,
-			projection = "offcenter",
+			projection = "offcenter-envelope",
 			submitBounds = bounds,
 			width = display and display.width,
 			height = display and display.height

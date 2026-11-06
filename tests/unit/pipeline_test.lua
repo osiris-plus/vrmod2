@@ -64,17 +64,33 @@ test("projection keeps submission rectangles inside the atlas and separates opti
 	local expected = { 0, 0, .5, 1, .5, 0, 1, 1 }
 	equal(#result.bounds, #expected)
 	for index, value in ipairs(expected) do near(result.bounds[index], value) end
-	near(result.eyes[1].fov, 90)
-	near(result.eyes[1].aspect, 2)
+	near(result.eyes[1].fov, math.deg(math.atan(1.2)) * 2)
+	near(result.eyes[1].aspect, 1.2 / .55)
 	equal(result.eyes[1].x, 0)
 	equal(result.eyes[2].x, 1000)
 	near(result.eyes[1].offset[1], -.02)
 	near(result.eyes[1].offset[2], .032)
 	near(result.eyes[1].offset[3], .01)
-	near(result.eyes[1].window.left, .1)
-	near(result.eyes[1].window.right, 1.1)
-	near(result.eyes[1].window.top, .05)
-	near(result.eyes[1].window.bottom, 1.05)
+	near(result.eyes[1].window.left, 1 / 6)
+	near(result.eyes[1].window.right, 1)
+	near(result.eyes[1].window.top, 1 / 11)
+	near(result.eyes[1].window.bottom, 1)
+end)
+
+test("symmetric eyes do not enlarge the nominal frustum", function()
+	local info = display()
+	for _, name in ipairs({ "Left", "Right" }) do info["Projection" .. name][1][3], info["Projection" .. name][2][3] = 0, 0 end
+	local ok, result = project(info, true, 1)
+	equal(ok, true)
+
+	for _, eye in ipairs(result.eyes) do
+		near(eye.fov, 90)
+		near(eye.aspect, 2)
+		near(eye.window.left, 0)
+		near(eye.window.right, 1)
+		near(eye.window.top, 0)
+		near(eye.window.bottom, 1)
+	end
 end)
 
 test("non-Windows projection flips V only and dimensions remain bounded", function()
@@ -92,7 +108,7 @@ test("non-Windows projection flips V only and dimensions remain bounded", functi
 	equal(result.height, 16)
 end)
 
-test("offcenter frustum reconstructs OpenVR NDC for both signs and off-axis rays", function()
+test("bounded offcenter reconstructs OpenVR NDC and fits the nominal culling frustum", function()
 	for _, xoffset in ipairs({ -1.5, -.552, -.1, 0, .2, 1.3 }) do
 		for _, yoffset in ipairs({ -1.2, -.214, 0, .1, 1.1 }) do
 			for _, xscale in ipairs({ .5, 1, 2 }) do
@@ -107,11 +123,16 @@ test("offcenter frustum reconstructs OpenVR NDC for both signs and off-axis rays
 				local window = eye.window
 				local baseX = 1 / math.tan(math.rad(eye.fov) / 2)
 				local baseY = baseX * eye.aspect
+				for _, edge in pairs(window) do assert(edge >= 0 and edge <= 1, "offcenter leaves nominal culling frustum") end
 
 				for _, slope in ipairs({ (xoffset - 1) / xscale, 0, .37, (xoffset + 1) / xscale }) do
 					local ndc = (baseX * slope - (window.left + window.right - 1)) / (window.right - window.left)
 					near(ndc, xscale * slope - xoffset)
 				end
+				assert(math.abs((xoffset - 1) / xscale) <= 1 / baseX + .00000001)
+				assert(math.abs((xoffset + 1) / xscale) <= 1 / baseX + .00000001)
+				assert(math.abs((yoffset - 1) / yscale) <= 1 / baseY + .00000001)
+				assert(math.abs((yoffset + 1) / yscale) <= 1 / baseY + .00000001)
 
 				for _, slope in ipairs({ (yoffset - 1) / yscale, 0, -.23, (yoffset + 1) / yscale }) do
 					local ndc = (baseY * slope - (window.top + window.bottom - 1)) / (window.bottom - window.top)

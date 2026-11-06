@@ -43,7 +43,11 @@ return function(display, windows, resolution)
 			return false, { code = "display_invalid", message = "Skewed eye projection is not supported" }
 		end
 
-		local horizontal, vertical = 2 / xscale, 2 / yscale
+		-- Keep the nominal symmetric frustum wide enough for every asymmetric
+		-- eye ray. Source visibility/culling paths can use fov/aspect separately
+		-- from the offcenter projection, so extending outside it drops geometry.
+		local xExtent, yExtent = 1 + math.abs(xoffset), 1 + math.abs(yoffset)
+		local horizontal, vertical = 2 * xExtent / xscale, 2 * yExtent / yscale
 		if not finite(horizontal) or not finite(vertical) or horizontal <= 0 or vertical <= 0 then
 			return false, { code = "display_invalid", message = "Unusable projection scale" }
 		end
@@ -57,10 +61,10 @@ return function(display, windows, resolution)
 		-- GMod's offcenter binding uses pixels with top=0, bottom=height. Keep
 		-- these as fractions until the actual (possibly rounded) RT size is known.
 		local window = {
-			left = xoffset * .5,
-			right = 1 + xoffset * .5,
-			top = yoffset * .5,
-			bottom = 1 + yoffset * .5
+			left = .5 + (xoffset - 1) / (2 * xExtent),
+			right = .5 + (xoffset + 1) / (2 * xExtent),
+			top = .5 + (yoffset - 1) / (2 * yExtent),
+			bottom = .5 + (yoffset + 1) / (2 * yExtent)
 		}
 		if window.right <= window.left or window.bottom <= window.top then
 			return false, { code = "display_invalid", message = "Unrepresentable eye projection offset" }
