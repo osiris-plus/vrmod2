@@ -1,5 +1,5 @@
--- OpenVR scale/eye mapping adapted from Catse (BSD-3-Clause). Asymmetry uses
--- GMod offcenter instead of shifted submission UVs; see THIRD_PARTY_NOTICES.md.
+-- OpenVR scale/eye mapping adapted from Catse (BSD-3-Clause). Render a symmetric
+-- overscan view and select bounded UVs; see THIRD_PARTY_NOTICES.md.
 local function finite(value)
 	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
 end
@@ -43,9 +43,8 @@ return function(display, windows, resolution)
 			return false, { code = "display_invalid", message = "Skewed eye projection is not supported" }
 		end
 
-		-- Keep the nominal symmetric frustum wide enough for every asymmetric
-		-- eye ray. Source visibility/culling paths can use fov/aspect separately
-		-- from the offcenter projection, so extending outside it drops geometry.
+		-- Render the symmetric envelope without ViewData.offcenter, which rejects
+		-- visible door entities in the tested engine even with a bounded window.
 		local xExtent, yExtent = 1 + math.abs(xoffset), 1 + math.abs(yoffset)
 		local horizontal, vertical = 2 * xExtent / xscale, 2 * yExtent / yscale
 		if not finite(horizontal) or not finite(vertical) or horizontal <= 0 or vertical <= 0 then
@@ -58,8 +57,8 @@ return function(display, windows, resolution)
 			return false, { code = "display_invalid", message = "Unsupported field of view or aspect" }
 		end
 
-		-- GMod's offcenter binding uses pixels with top=0, bottom=height. Keep
-		-- these as fractions until the actual (possibly rounded) RT size is known.
+		-- Tangent-space window, low to high on each axis. Image UV V runs downward,
+		-- so its vertical endpoints must be inverted below.
 		local window = {
 			left = .5 + (xoffset - 1) / (2 * xExtent),
 			right = .5 + (xoffset + 1) / (2 * xExtent),
@@ -70,22 +69,24 @@ return function(display, windows, resolution)
 			return false, { code = "display_invalid", message = "Unrepresentable eye projection offset" }
 		end
 
-		-- Submission always addresses the real eye rectangle, never out-of-range
-		-- UVs. SteamVR's screenshot extraction can crash on shifted UV bounds.
-		local ustart = (eyeIndex - 1) * .5
-		local vstart, vend = windows and 0 or 1, windows and 1 or 0
+		-- Keep all sampling inside the actual eye's atlas half. Unlike the old
+		-- shifted-UV workaround, these rectangles cannot run outside the texture.
+		local ustart = (eyeIndex - 1) * .5 + window.left * .5
+		local uend = (eyeIndex - 1) * .5 + window.right * .5
+		local vstart, vend = 1 - window.bottom, 1 - window.top
 		result.eyes[eyeIndex] = {
 			x = (eyeIndex - 1) * width,
 			fov = fov,
 			aspect = aspect,
 			window = window,
+			uv = { ustart, vstart, uend, vend },
 			-- OpenVR eye-to-head translation mapped into Source forward/left/up.
 			offset = { -transform[3][4], -transform[1][4], transform[2][4] }
 		}
 		table.insert(result.bounds, ustart)
-		table.insert(result.bounds, vstart)
-		table.insert(result.bounds, ustart + .5)
-		table.insert(result.bounds, vend)
+		table.insert(result.bounds, windows and vstart or 1 - vstart)
+		table.insert(result.bounds, uend)
+		table.insert(result.bounds, windows and vend or 1 - vend)
 	end
 
 	return true, result

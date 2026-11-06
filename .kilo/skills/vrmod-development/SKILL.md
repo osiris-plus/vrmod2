@@ -104,38 +104,46 @@ Private state in `debug.getregistry()` must use **rawget/rawset**. GMod replaces
 
 ## Tracking And Rendering
 
-### Screenshot Bounds And Asymmetric Projection
+### Screenshot Bounds And Symmetric Overscan
 
 A SteamVR screenshot crash was recorded at 2026-10-24 22:05:14 in `C:\Steam\logs\vrcompositor.txt`: screenshot texture bounds included `uMin=-0.138`, `vMax=1.107`; `CreateTexture2D` failed with `0x80070057`, reported `w=-2047,h=2048`, and compositor raised `c0000005` (UI error -203). The log establishes this failure sequence, not the compositor's internal arithmetic. Do not reproduce an already crashing capture blindly.
 
-Never encode lens projection offsets by moving Submit UVs outside the actual texture. Windows atlas bounds are fixed `(0,0,.5,1)` and `(.5,0,1,1)`; platform V inversion stays separate. Backend validates finite, nonempty `[0,1]` rectangles before native submission. Do not clamp old shifted UVs: that changes optics.
+Never encode lens projection offsets by moving Submit UVs outside the actual texture. Each submitted rectangle stays inside its own atlas half, but need not occupy the whole half. Platform V inversion stays separate. Backend validates finite, nonempty `[0,1]` rectangles; renderer additionally rejects crops smaller than one actual pixel per axis. Do not clamp old shifted UVs: that changes optics.
 
-For standard OpenVR matrix entries `a=P11,b=P22,c=P13,d=P23`, enclose the complete eye frustum in a conservative symmetric base. Define `sx=1+abs(c)`, `sy=1+abs(d)`, `tanX=sx/a`, `tanY=sy/b`, then `fov=2*atan(tanX)`, `aspect=tanX/tanY`. Verified GMod Lua `ViewData.offcenter` uses **eye-relative pixels**, natural `left=0,right=w,top=0,bottom=h`:
+For standard OpenVR matrix entries `a=P11,b=P22,c=P13,d=P23`, enclose the complete eye frustum in a conservative symmetric base. Define `sx=1+abs(c)`, `sy=1+abs(d)`, `tanX=sx/a`, `tanY=sy/b`, then `fov=2*atan(tanX)`, `aspect=tanX/tanY`. Render this **symmetric view without ViewData.offcenter**. Select the original asymmetric frustum using bounded UVs:
 
 ```lua
-offcenter = {
-	left = w * (.5 + (c - 1) / (2 * sx)),
-	right = w * (.5 + (c + 1) / (2 * sx)),
-	top = h * (.5 + (d - 1) / (2 * sy)),
-	bottom = h * (.5 + (d + 1) / (2 * sy))
-}
+local left = .5 + (c - 1) / (2 * sx)
+local right = .5 + (c + 1) / (2 * sx)
+local lowY = .5 + (d - 1) / (2 * sy)
+local highY = .5 + (d + 1) / (2 * sy)
+-- atlasX is 0 for left eye, .5 for right. Windows/image UV coordinates:
+local uv = { atlasX + left * .5, 1 - highY, atlasX + right * .5, 1 - lowY }
 ```
 
-Use actual allocated viewport dimensions, not requested RT sizes, and do not add the right eye's atlas x offset to these values. Source C++ high-top/low-bottom conventions are not the Lua binding: copying `top=h,bottom=0` flips the image. Passing normalized 0..1 values directly instead of pixels also gives the wrong projection.
+The vertical inversion is essential: tangent-space Y grows upward, image UV V downward. Linux submission flips these image V endpoints separately. Desktop mirror samples the same image UV crop without the backend-specific V flip. Keep using actual allocation sizes for viewports and sample-resolution diagnostics. Under the existing 2048-per-axis overscan cap, the inspected Quest matrices sample about 1648x1716 pixels per eye; cropping does not recover the discarded overscan resolution. Do not silently multiply GPU allocation to hide that tradeoff.
 
-`tests/engine/projection_probe.lua` verifies the identity and positive optical-axis shifts offscreen using actual engine projection. With `c=.2,d=.1` the center shifted from `(.5W,.5H)` to `(.4W,.55H)` without vertical inversion. It must run with stereo stopped and `gmod_mcore_test=0`; preserve and restore the user's value around the explicit diagnostic. This verifies the GMod binding, not SteamVR screenshot recovery or headset comfort. A subsequent screenshot after restarting the crashed runtime remains a separate hardware check.
+`tests/engine/projection_probe.lua` verifies symmetric engine rendering plus the submitted UV crop: with `c=.2,d=.1` the effective center shifts from `(.5W,.5H)` to `(.4W,.55H)` without vertical inversion. It must run with stereo stopped and `gmod_mcore_test=0`; preserve and restore the user's value. This verifies optics, not SteamVR screenshot recovery or headset comfort. The fixture also retains an identity-offcenter comparison strictly as a diagnostic.
 
 ### Frustum And Portal Visibility
 
 Do not restore the original narrow-base parameterization `fov=2*atan(1/a), aspect=b/a, window=c/2..1+c/2`. It produces the right pixel projection, but nonzero optical offsets extend beyond the nominal symmetric frustum. Visibility/culling paths using nominal FOV can reject required geometry. GMod's ViewData docs explicitly recommend increasing FOV rather than extending offcenter beyond the viewport; Valve's native VR path also widens its FOV for culling (`client_virtualreality.cpp`, `OverrideStereoView` / `CalcFovFromProjection`).
 
-The bounded envelope above preserves the exact tangent limits `(c-1)/a .. (c+1)/a` and `(d-1)/b .. (d+1)/b`; it does not change headset optics or crop submission UVs. Test both NDC equivalence AND containment in nominal FOV: a projection-only test misses the culling defect.
+The bounded envelope plus UV crop preserves exact tangent limits `(c-1)/a .. (c+1)/a` and `(d-1)/b .. (d+1)/b`; headset optics do not change. Test final NDC after image cropping, vertical orientation, nominal-frustum containment and in-range per-eye UVs.
 
 On 2026-11-06 UTC, a user reported different level geometry in each eye while turning. Live matrices had `P11=.90273827`, `P22=.83547884`, `P13=±.24251264`, `P23=-.19318742`, giving old offcenter roughly 12% beyond a viewport horizontally. Both reported eye origins were outside solid contents. The engine projection probe confirmed eye-relative offcenter also works with a nonzero right-eye atlas x; do not add atlas x to its pixel values as a speculative fix.
 
 `tests/engine/visibility_probe.lua` accepts captured display/HMD/scale and renders old/envelope/old offscreen at yaw -30/0/+30 for each eye. A 32x32 sample grid compares significant RGB differences (sum >12); repeated old images were stable (0 differences), while old/envelope differed in 5–45 samples out of 1024 on the inspected Rockford pose. Optional PNG output showed differences behind windows with otherwise matched optical alignment. These measurements establish a visibility/rendering difference, not exhaustive proof of every BSP/PVS path or hardware comfort.
 
+That fixture compares historical 0.2.0/0.2.1 offcenter paths, not the current production path. A subsequent door-specific repro proved that even a bounded offcenter window still rejects visible prop doors in this engine. `tests/engine/door_view_probe.lua` fixes the camera position/direction and compares offcenter versus symmetric views at -15/0/+15 degrees for both eyes. Doors 1153/1154 had zero callbacks when aimed directly with offcenter, but both drew in every symmetric case. Main and monitor view IDs gave the same controlled result. Do not infer a view-ID fix from uncontrolled head-turn comparisons.
+
+`tests/engine/door_visibility_probe.lua` temporarily instruments the engine's own RenderOverride calls, preserving flags and existing overrides. It does not force-render culled doors. NoDraw=false, dormant=false, an on-screen center and a clear collision trace are necessary diagnostic clues, not proof of render-list inclusion. Separate tests aligning CalcView and disabling r_occlusion did not repair this repro; both were restored. Do not ship these as presumed cures.
+
+`r_PortalTestEnts` is cheat-protected in the inspected engine. Do not require sv_cheats or disable portal/PVS culling as a production workaround. Current production avoids the broken offcenter entity path entirely. Diagnostic calls must restore overrides, hooks, cvars and any saved registry probe data.
+
 For nested eye-view diagnostics use **`render.GetViewSetup(true)`**. The default false argument returns the player view rather than the active nested view, so filtering by its viewport silently misses both eyes. Live readback after the fix showed x=0/2048, size2048x2048, nominal FOV108 and aspect .963753 for both eyes. Readback offcenter fields are normalized engine values, not the input Lua pixel table; do not write them back as pixel coordinates.
+
+Capture desktop ScrW/ScrH before entering an RT when normalizing Vector:ToScreen output. In the inspected engine ToScreen used desktop dimensions while ScrW/ScrH inside RenderView reported the RT dimensions; mixing them produced a false optical-offset failure in a diagnostic. Compare texture names rather than assuming separately retrieved ITexture userdata compare equal.
 
 Keep `r_novis`, `r_occlusion`, `r_lockpvs` and portal settings unchanged for the projection correction. No evidence established same-viewid world-list reuse: the public SDK keys its world-list cache using view and offcenter parameters. Shared pixel-visibility history is a separate issue affecting glows, not proof that BSP requires different view IDs. If symptoms persist, investigate actual eye origin/contents, per-view PVS and portal state separately instead of disabling visibility globally.
 

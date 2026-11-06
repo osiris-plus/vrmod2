@@ -1,4 +1,5 @@
 -- Explicit offscreen A/B/A diagnostic; no native VR calls or cvar changes.
+-- Compares historical unbounded/bounded offcenter paths, not production 0.2.2.
 -- Caller supplies a captured display, HMD pose and scale, and must stop VR and
 -- apply gmod_mcore_test=0 before invoking. No player transforms are changed.
 return function(info, hmd, scale, captureImages)

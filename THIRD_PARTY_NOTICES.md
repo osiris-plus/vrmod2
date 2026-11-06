@@ -6,7 +6,7 @@ Source: local `vrmod-addon`, revision `d9580f4fcf0889e44d172dbd9f974e10db01585e`
 
 The reduced SteamVR controller bindings in `lua/vrmod2/input/cl_bindings.lua` are adapted from `lua/vrmod/vrmod_steamvr_bindings.lua`. The projection conversion in `lua/vrmod2/render/sh_projection.lua` follows `lua/vrmod/vrmod.lua`. The OpenVR adapter implements the legacy module contract, without copying the complete addon or its global state.
 
-Changes: reduced presentation-only actions, independent DATA directory, preserving generated files, explicit module factories, validated projection matrices and separate eye transforms. Asymmetric projection now uses GMod offcenter frusta with fixed in-range submission rectangles instead of the original UV shifting. No endorsement by the original author is implied.
+Changes: reduced presentation-only actions, independent DATA directory, preserving generated files, explicit module factories, validated projection matrices and separate eye transforms. Asymmetric projection now samples bounded rectangles from symmetric overscan views instead of the original out-of-range UV shifting or GMod offcenter rendering. No endorsement by the original author is implied.
 
 ```text
 Copyright (c) 2021 Catse

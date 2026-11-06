@@ -61,7 +61,7 @@ test("projection keeps submission rectangles inside the atlas and separates opti
 	equal(ok, true)
 	equal(result.width, 2000)
 	equal(result.height, 800)
-	local expected = { 0, 0, .5, 1, .5, 0, 1, 1 }
+	local expected = { 1 / 12, 0, .5, 10 / 11, .5, 1 / 6, 21 / 22, 1 }
 	equal(#result.bounds, #expected)
 	for index, value in ipairs(expected) do near(result.bounds[index], value) end
 	near(result.eyes[1].fov, math.deg(math.atan(1.2)) * 2)
@@ -98,17 +98,24 @@ test("non-Windows projection flips V only and dimensions remain bounded", functi
 	equal(ok, true)
 	equal(result.width, 4096)
 	equal(result.height, 2048)
-	near(result.bounds[1], 0)
+	near(result.bounds[1], 1 / 12)
 	near(result.bounds[2], 1)
 	near(result.bounds[3], .5)
-	near(result.bounds[4], 0)
+	near(result.bounds[4], 1 / 11)
+	local winOk, win = project(display(), true, 100)
+	equal(winOk, true)
+
+	for _, index in ipairs({ 2, 4, 6, 8 }) do near(result.bounds[index], 1 - win.bounds[index]) end
+	for index, eye in ipairs(result.eyes) do
+		for component, value in ipairs(eye.uv) do near(value, win.eyes[index].uv[component]) end
+	end
 	ok, result = project(display(), true, .001)
 	equal(ok, true)
 	equal(result.width, 32)
 	equal(result.height, 16)
 end)
 
-test("bounded offcenter reconstructs OpenVR NDC and fits the nominal culling frustum", function()
+test("bounded UV crops reconstruct OpenVR NDC without asymmetric engine views", function()
 	for _, xoffset in ipairs({ -1.5, -.552, -.1, 0, .2, 1.3 }) do
 		for _, yoffset in ipairs({ -1.2, -.214, 0, .1, 1.1 }) do
 			for _, xscale in ipairs({ .5, 1, 2 }) do
@@ -124,9 +131,12 @@ test("bounded offcenter reconstructs OpenVR NDC and fits the nominal culling fru
 				local baseX = 1 / math.tan(math.rad(eye.fov) / 2)
 				local baseY = baseX * eye.aspect
 				for _, edge in pairs(window) do assert(edge >= 0 and edge <= 1, "offcenter leaves nominal culling frustum") end
+				local umin, umax = eye.uv[1] * 2, eye.uv[3] * 2
+				local vmin, vmax = eye.uv[2], eye.uv[4]
 
 				for _, slope in ipairs({ (xoffset - 1) / xscale, 0, .37, (xoffset + 1) / xscale }) do
-					local ndc = (baseX * slope - (window.left + window.right - 1)) / (window.right - window.left)
+					local imageU = .5 * (baseX * slope + 1)
+					local ndc = 2 * (imageU - umin) / (umax - umin) - 1
 					near(ndc, xscale * slope - xoffset)
 				end
 				assert(math.abs((xoffset - 1) / xscale) <= 1 / baseX + .00000001)
@@ -135,7 +145,8 @@ test("bounded offcenter reconstructs OpenVR NDC and fits the nominal culling fru
 				assert(math.abs((yoffset + 1) / yscale) <= 1 / baseY + .00000001)
 
 				for _, slope in ipairs({ (yoffset - 1) / yscale, 0, -.23, (yoffset + 1) / yscale }) do
-					local ndc = (baseY * slope - (window.top + window.bottom - 1)) / (window.bottom - window.top)
+					local imageV = .5 * (1 - baseY * slope)
+					local ndc = 1 - 2 * (imageV - vmin) / (vmax - vmin)
 					near(ndc, yscale * slope - yoffset)
 				end
 

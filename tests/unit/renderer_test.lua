@@ -11,6 +11,7 @@ local function setup(onUpdate, onView, options)
 	local submitted, mirrorDraws, cameraStack = 0, 0, 0
 	local commands, queued = {}, {}
 	local viewsData = {}
+	local mirrorUV
 	local multicore = { value = options.multicore or "0" }
 	function multicore:GetString() return self.value end
 	function multicore:GetBool() return self.value ~= "0" end
@@ -48,7 +49,7 @@ local function setup(onUpdate, onView, options)
 		RenderView = function(view)
 			assert(view.dopostprocess == false and view.bloomtone == false, "eye postprocess must be explicitly disabled")
 			assert(view.aspect == 1, "optical aspect must use the current ViewData field")
-			assert(type(view.offcenter) == "table", "eye must use an explicit offcenter frustum")
+			assert(view.offcenter == nil, "eye views must not use the broken offcenter entity-culling path")
 			table.insert(viewsData, view)
 			views = views + 1
 			if onView then onView(fixture) end
@@ -62,9 +63,10 @@ local function setup(onUpdate, onView, options)
 	surface = {
 		SetDrawColor = function() end,
 		SetMaterial = function() end,
-		DrawTexturedRectUV = function()
+		DrawTexturedRectUV = function(_, _, _, _, umin, vmin, umax, vmax)
 			assert(currentTarget == nil and cameraStack == 1 and views == 2, "mirror must draw after eyes on desktop")
 			if options.mirrorError then error("mirror failed") end
+			mirrorUV = { umin, vmin, umax, vmax }
 			mirrorDraws = mirrorDraws + 1
 		end
 	}
@@ -80,9 +82,9 @@ local function setup(onUpdate, onView, options)
 	local function projection()
 		return true, { width = 200, height = 100, bounds = {}, eyes = {
 			{ x = 0, offset = { 0, 0, 0 }, fov = 90, aspect = 1,
-				window = options.leftWindow or { left = 0, right = 1, top = 0, bottom = 1 } },
+				uv = options.leftUV or { 0, 0, .5, 1 } },
 			{ x = 100, offset = { 0, 0, 0 }, fov = 90, aspect = 1,
-				window = options.rightWindow or { left = 0, right = 1, top = 0, bottom = 1 } }
+				uv = options.rightUV or { .5, 0, 1, 1 } }
 		} }
 	end
 
@@ -102,7 +104,15 @@ local function setup(onUpdate, onView, options)
 		end,
 		function() faults = faults + 1 active = false scope.close() end,
 		function(generation) return active and generation == 1 end)
-	assert(renderer.prepare(scope))
+	local prepared, prepareError = renderer.prepare(scope)
+
+	if options.invalidCrop then
+		assert(not prepared and prepareError.code == "texture_crop_invalid")
+		assert(#scope.close() == 0)
+		return { error = prepareError }
+	end
+
+	assert(prepared)
 	assert(renderer.install(scope, 1))
 	local callback = callbacks["RenderScenevrmod2.stereo"]
 
@@ -120,6 +130,7 @@ local function setup(onUpdate, onView, options)
 	function fixture.submitted() return submitted end
 	function fixture.mirrorDraws() return mirrorDraws end
 	function fixture.cameraStack() return cameraStack end
+	function fixture.mirrorUV() return mirrorUV end
 	fixture.multicore = multicore
 	fixture.commands = commands
 	fixture.viewsData = viewsData
@@ -146,19 +157,29 @@ test("duplicate outer scene remains owned without extra submit or world passes",
 	assert(fixture.views() == 2 and fixture.submitted() == 1)
 end)
 
-test("offcenter uses actual allocation pixels relative to each eye, not atlas x", function()
+test("subpixel eye crops are rejected before submitting or installing render hooks", function()
+	local horizontal = setup(nil, nil, { invalidCrop = true, leftUV = { 0, 0, .0001, 1 } })
+	assert(horizontal.error.code == "texture_crop_invalid")
+	local vertical = setup(nil, nil, { invalidCrop = true, leftUV = { 0, 0, .5, .0001 } })
+	assert(vertical.error.code == "texture_crop_invalid")
+end)
+
+test("symmetric eye views retain full actual viewport and mirror samples the optical crop", function()
 	local fixture = setup(nil, nil, {
 		width = 400, height = 200,
-		leftWindow = { left = .1, right = 1.1, top = .05, bottom = 1.05 },
-		rightWindow = { left = -.05, right = .95, top = -.1, bottom = .9 }
+		mirror = true,
+		leftUV = { .1, .05, .4, .9 },
+		rightUV = { .6, .1, 1, .95 }
 	})
 	assert(fixture.run() == true)
 	local left, right = fixture.viewsData[1], fixture.viewsData[2]
 	assert(left.x == 0 and right.x == 200 and left.w == 200 and right.h == 200)
-	assert(math.abs(left.offcenter.left - 20) < .000001 and math.abs(left.offcenter.right - 220) < .000001)
-	assert(math.abs(left.offcenter.top - 10) < .000001 and math.abs(left.offcenter.bottom - 210) < .000001)
-	assert(math.abs(right.offcenter.left + 10) < .000001 and math.abs(right.offcenter.right - 190) < .000001)
-	assert(math.abs(right.offcenter.top + 20) < .000001 and math.abs(right.offcenter.bottom - 180) < .000001)
+	assert(left.offcenter == nil and right.offcenter == nil)
+	local uv = fixture.mirrorUV()
+	assert(uv[1] == .1 and uv[2] == .05 and uv[3] == .4 and uv[4] == .9)
+	local samples = fixture.renderer.status().eyeSamples
+	assert(samples[1].width == 120 and samples[1].height == 170)
+	assert(samples[2].width == 160 and samples[2].height == 170)
 end)
 
 test("secondary render targets are not hijacked and do not consume the frame", function()

@@ -3,9 +3,12 @@ assert(CLIENT and vrmod and not vrmod.IsActive(), "Stop VR before testing projec
 local target = GetRenderTarget("vrmod2_projection_probe_atlas", 1024, 512)
 local position = LocalPlayer():EyePos()
 local angles = Angle(0, 0, 0)
-local phase, captured
+local phase, captured, sampleUV
 local pushed = false
 local results = {}
+-- ToScreen uses the desktop projection size; ScrW/ScrH inside RenderView report
+-- the current RT size instead. Normalize against the captured desktop values.
+local screenWidth, screenHeight = ScrW(), ScrH()
 local projectionChunk = CompileString(file.Read("addons/vrmod2/lua/vrmod2/render/sh_projection.lua", "MOD"), "vrmod2_probe_projection", false)
 assert(type(projectionChunk) == "function", tostring(projectionChunk))
 local matrix = { { 1, 0, .2, 0 }, { 0, 1, .1, 0 }, { 0, 0, -1, -2 } }
@@ -16,7 +19,7 @@ local projected, display = projectionChunk()({
 	TransformLeft = transform, TransformRight = transform
 }, true, 1)
 assert(projected, display and display.message)
-local window = display.eyes[1].window
+local uv = display.eyes[1].uv
 
 hook.Add("PostDrawOpaqueRenderables", "vrmod2.test_projection", function(_, skybox, skybox3D)
 	if not phase or captured or skybox or skybox3D then return end
@@ -31,6 +34,12 @@ hook.Add("PostDrawOpaqueRenderables", "vrmod2.test_projection", function(_, skyb
 		up = center + angles:Up() * 100
 	}) do
 		local screen = point:ToScreen()
+
+		if sampleUV then
+			screen.x = (screen.x / screenWidth - sampleUV[1]) / (sampleUV[3] - sampleUV[1]) * screenWidth
+			screen.y = (screen.y / screenHeight - sampleUV[2]) / (sampleUV[4] - sampleUV[2]) * screenHeight
+		end
+
 		samples[name] = { x = screen.x, y = screen.y }
 	end
 
@@ -48,16 +57,12 @@ hook.Add("RenderScene", "vrmod2.test_projection", function()
 			{ name = "symmetric" },
 			{ name = "pixels_identity", offcenter = { left = 0, right = 512, top = 0, bottom = 512 } },
 			{ name = "symmetric_atlas", x = 512 },
-			{ name = "vrmod_window", fov = display.eyes[1].fov, aspect = display.eyes[1].aspect, offcenter = {
-				left = window.left * 512, right = window.right * 512,
-				top = window.top * 512, bottom = window.bottom * 512
-			} },
-			{ name = "vrmod_window_atlas", x = 512, fov = display.eyes[1].fov, aspect = display.eyes[1].aspect, offcenter = {
-				left = window.left * 512, right = window.right * 512,
-				top = window.top * 512, bottom = window.bottom * 512
-			} }
+			{ name = "vrmod_window", fov = display.eyes[1].fov, aspect = display.eyes[1].aspect,
+				uv = { uv[1] * 2, uv[2], uv[3] * 2, uv[4] } },
+			{ name = "vrmod_window_atlas", x = 512, fov = display.eyes[1].fov, aspect = display.eyes[1].aspect,
+				uv = { uv[1] * 2, uv[2], uv[3] * 2, uv[4] } }
 		}) do
-			phase, captured = mode.name, false
+			phase, captured, sampleUV = mode.name, false, mode.uv
 			render.Clear(0, 0, 0, 255, true, true)
 			render.RenderView({
 				origin = position, angles = angles,
@@ -91,8 +96,8 @@ hook.Add("RenderScene", "vrmod2.test_projection", function()
 				"Right viewport changed vertical optical projection")
 		end
 
-		print("[VRMod2 projection probe] PASS: engine pixel offcenter matches OpenVR optical-axis shift")
-		print("[VRMod2 projection probe] PASS: right atlas viewport preserves eye-relative offcenter")
+		print("[VRMod2 projection probe] PASS: symmetric rendering plus UV crop matches OpenVR optical-axis shift")
+		print("[VRMod2 projection probe] PASS: right atlas viewport preserves the same optical crop")
 	end, debug.traceback)
 
 	phase = nil

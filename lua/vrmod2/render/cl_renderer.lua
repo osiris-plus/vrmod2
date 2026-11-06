@@ -62,18 +62,21 @@ return function(backend, project, config, tracking, updateFrame, onFault, isCurr
 		end)
 		if not ok then return false, target end
 		ledger.poisoned = false
+		scope.defer("renderer resources", function()
+			target, material, display = nil, nil, nil
+			-- An active frame owns its RT stack until it unwinds after Stop.
+			rendering = false
+		end)
+
 		-- Source may round RT dimensions; viewports must match the actual allocation.
 		display.width, display.height = target:Width(), target:Height()
 		if display.width % 2 ~= 0 then return false, { code = "texture_size_invalid", message = "Stereo atlas width must be even" } end
 		display.eyes[2].x = display.width / 2
 
 		for _, eye in ipairs(display.eyes) do
-			eye.offcenter = {
-				left = eye.window.left * display.width / 2,
-				right = eye.window.right * display.width / 2,
-				top = eye.window.top * display.height,
-				bottom = eye.window.bottom * display.height
-			}
+			if (eye.uv[3] - eye.uv[1]) * display.width < 1 or (eye.uv[4] - eye.uv[2]) * display.height < 1 then
+				return false, { code = "texture_crop_invalid", message = "Eye crop must contain at least one pixel per axis" }
+			end
 		end
 
 		ok, info = backend.setBounds(display.bounds)
@@ -87,12 +90,6 @@ return function(backend, project, config, tracking, updateFrame, onFault, isCurr
 		render.Clear(0, 0, 0, 255, true, true)
 		render.PopRenderTarget()
 		frames, eyePasses, lastEngineFrame, missingSince = 0, 0, -1, nil
-		scope.defer("renderer resources", function()
-			target, material, display = nil, nil, nil
-			-- The active callback owns its RT stack until it unwinds. In particular,
-			-- do not advertise an idle renderer to a synchronous restart from a hook.
-			rendering = false
-		end)
 		return true
 	end
 
@@ -121,7 +118,6 @@ return function(backend, project, config, tracking, updateFrame, onFault, isCurr
 					h = display.height,
 					fov = eye.fov,
 					aspect = eye.aspect,
-					offcenter = eye.offcenter,
 					znear = config.nearZ:GetFloat(),
 					zfar = 32768,
 					drawhud = false,
@@ -148,7 +144,8 @@ return function(backend, project, config, tracking, updateFrame, onFault, isCurr
 		mirror2D = true
 		surface.SetDrawColor(255, 255, 255, 255)
 		surface.SetMaterial(material)
-		surface.DrawTexturedRectUV(0, 0, ScrW(), ScrH(), 0, 0, .5, 1)
+		local uv = display.eyes[1].uv
+		surface.DrawTexturedRectUV(0, 0, ScrW(), ScrH(), uv[1], uv[2], uv[3], uv[4])
 		cam.End2D()
 		mirror2D = false
 	end
@@ -239,10 +236,19 @@ return function(backend, project, config, tracking, updateFrame, onFault, isCurr
 
 	function renderer.status()
 		local bounds
+		local eyeSamples
 
 		if display then
 			bounds = {}
 			for index, value in ipairs(display.bounds) do bounds[index] = value end
+			eyeSamples = {}
+
+			for _, eye in ipairs(display.eyes) do
+				table.insert(eyeSamples, {
+					width = math.floor((eye.uv[3] - eye.uv[1]) * display.width),
+					height = math.floor((eye.uv[4] - eye.uv[2]) * display.height)
+				})
+			end
 		end
 
 		return {
@@ -253,7 +259,8 @@ return function(backend, project, config, tracking, updateFrame, onFault, isCurr
 			textureLimit = 4,
 			restartRequired = ledger.poisoned,
 			threadedRendering = multicore and multicore:GetBool() or false,
-			projection = "offcenter-envelope",
+			projection = "symmetric-crop",
+			eyeSamples = eyeSamples,
 			submitBounds = bounds,
 			width = display and display.width,
 			height = display and display.height
