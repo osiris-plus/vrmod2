@@ -180,6 +180,24 @@ test("negative smooth yaw, fixed roomscale head pivot and duplicate command", fu
 	for _, component in ipairs({ "x", "y", "z" }) do near(state.api.GetPose("hmd").pos[component], before.pos[component]) end
 end)
 
+test("fractional stick circles retain continuous X/Y command magnitudes", function(state)
+	state.inputs.boolean_jump = false
+	local speed = math.min(state.pl.walk, state.pl.maximum)
+
+	for _, radius in ipairs({ .2, .5, .9 }) do
+		local magnitude = (radius - .15) / .85 * speed
+
+		for step = 0, 31 do
+			local angle = step * math.pi / 16
+			state.inputs.vector2_walkdirection = { x = math.sin(angle) * radius, y = math.cos(angle) * radius }
+			assert(state.updateFrame())
+			local cmd = state.move()
+			near(cmd.forward, math.cos(angle) * magnitude)
+			near(cmd.side, math.sin(angle) * magnitude)
+		end
+	end
+end)
+
 for _, reason in ipairs({ "focus", "menu", "cursor", "stale HMD", "dead", "frozen", "vehicle", "unsupported movetype" }) do
 	test(reason .. " suppresses held movement, jump and turn", function(state)
 		state.inputs.vector2_smoothturn.x = 1

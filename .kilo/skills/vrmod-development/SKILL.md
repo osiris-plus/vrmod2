@@ -47,6 +47,10 @@ Public commands: `vrmod2_probe`, `vrmod2_start`, `vrmod2_stop`, `vrmod2_recenter
 - A focused GMod window is required for movement; editor focus may leave HMD display active but intentionally suppress input.
 - Stop removes the owned locomotion hook, clears all axes/button state and resets command deduplication. No controller inputs dispatch firing/use yet.
 
+NxRP's shared `fixes/sh_nosidesprint.lua` SetupMove observer (`SprintLimiter`) historically replaced every nonzero forward/side axis with a fixed directional speed. Live repro converted (12.5,37.5) into (247.49,101.82), despite fractional VR input reaching CUserCmd. The gamemode now caps each incoming magnitude without increasing it; original directional/diagonal limits and the legacy VR membership guard remain. Do not solve this by faking IsPlayerInVR, deleting movement buttons, or bypassing only client prediction. Per-axis caps can still clip high-amplitude direction ratios; this is not an isotropic movement-policy redesign.
+
+The fix lives in the separate DarkRP repository, not the VR addon. Run `lua52 tests/sprint_limiter_test.lua` from that repository root (156 mocked client/server checks), and `lua52 tests/unit/locomotion_integration_test.lua` here for fractional stick circles through the real VR runtime. The live shared observer was recompiled from disk in each realm and retained (12.5,37.5) using mocked MoveData; VR stayed active without a fresh shared texture. This confirms observer behavior, not physical-controller sampling or engine movement prediction.
+
 Bindings v2 migrates existing v1 files into a separate directory. Old files stay untouched; other mappings/parameters survive; the explicitly requested A/click jump replaces just that component. Existing valid v2 files stay untouched. Test duplicate jump sources, malformed legacy data, partial writes and repeated migration. Do not delete user DATA bindings as a debugging shortcut.
 
 ## Verified Native Artifact
