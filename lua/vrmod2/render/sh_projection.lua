@@ -4,7 +4,7 @@ local function finite(value)
 	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
 end
 
-return function(display, windows, resolution)
+return function(display, windows, resolution, limits)
 	if type(display) ~= "table" or not finite(display.RecommendedWidth) or not finite(display.RecommendedHeight) then
 		return false, { code = "display_invalid", message = "Missing recommended render dimensions" }
 	end
@@ -13,9 +13,15 @@ return function(display, windows, resolution)
 		return false, { code = "display_invalid", message = "Invalid render dimensions or resolution" }
 	end
 
-	local width = math.max(16, math.min(2048, math.floor(display.RecommendedWidth * resolution)))
-	local height = math.max(16, math.min(2048, math.floor(display.RecommendedHeight * resolution)))
-	local result = { width = width * 2, height = height, eyes = {}, bounds = {} }
+	limits = limits or { width = 16384, height = 8192, pixels = 32000000 }
+	if not finite(limits.width) or not finite(limits.height) or not finite(limits.pixels)
+		or limits.width < 32 or limits.height < 16 or limits.pixels < 512 then
+		return false, { code = "display_invalid", message = "Invalid render target limits" }
+	end
+
+	local result = { eyes = {}, bounds = {}, recommendedWidth = display.RecommendedWidth,
+		recommendedHeight = display.RecommendedHeight, resolution = resolution }
+	local maxXExtent, maxYExtent = 1, 1
 
 	for eyeIndex, name in ipairs({ "Left", "Right" }) do
 		local matrix = display["Projection" .. name]
@@ -46,6 +52,7 @@ return function(display, windows, resolution)
 		-- Render the symmetric envelope without ViewData.offcenter, which rejects
 		-- visible door entities in the tested engine even with a bounded window.
 		local xExtent, yExtent = 1 + math.abs(xoffset), 1 + math.abs(yoffset)
+		maxXExtent, maxYExtent = math.max(maxXExtent, xExtent), math.max(maxYExtent, yExtent)
 		local horizontal, vertical = 2 * xExtent / xscale, 2 * yExtent / yscale
 		if not finite(horizontal) or not finite(vertical) or horizontal <= 0 or vertical <= 0 then
 			return false, { code = "display_invalid", message = "Unusable projection scale" }
@@ -75,7 +82,6 @@ return function(display, windows, resolution)
 		local uend = (eyeIndex - 1) * .5 + window.right * .5
 		local vstart, vend = 1 - window.bottom, 1 - window.top
 		result.eyes[eyeIndex] = {
-			x = (eyeIndex - 1) * width,
 			fov = fov,
 			aspect = aspect,
 			window = window,
@@ -89,5 +95,22 @@ return function(display, windows, resolution)
 		table.insert(result.bounds, windows and vend or 1 - vend)
 	end
 
+	-- The recommendation describes the submitted crop, not the wider envelope.
+	-- Compensate overscan before applying hardware and explicit memory budgets.
+	local wantedWidth = math.max(16, display.RecommendedWidth * resolution * maxXExtent)
+	local wantedHeight = math.max(16, display.RecommendedHeight * resolution * maxYExtent)
+	if not finite(wantedWidth) or not finite(wantedHeight) then
+		return false, { code = "display_invalid", message = "Render dimensions overflow" }
+	end
+
+	local ratio = math.min(1, limits.width / 2 / wantedWidth, limits.height / wantedHeight,
+		math.sqrt(limits.pixels / 2 / wantedWidth / wantedHeight))
+	local height = math.max(16, math.min(math.ceil(wantedHeight * ratio),
+		math.floor(limits.height), math.floor(limits.pixels / 32)))
+	local width = math.max(16, math.min(math.ceil(wantedWidth * ratio),
+		math.floor(limits.width / 2), math.floor(limits.pixels / 2 / height)))
+	result.width, result.height = width * 2, height
+	result.limited = ratio < 1
+	for eyeIndex, eye in ipairs(result.eyes) do eye.x = (eyeIndex - 1) * width end
 	return true, result
 end

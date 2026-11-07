@@ -59,15 +59,15 @@ local project = loadModule("vrmod2/render/sh_projection.lua", environment())
 test("projection keeps submission rectangles inside the atlas and separates optical shift", function()
 	local ok, result = project(display(), true, 1)
 	equal(ok, true)
-	equal(result.width, 2000)
-	equal(result.height, 800)
+	equal(result.width, 2400)
+	equal(result.height, 960)
 	local expected = { 1 / 12, 0, .5, 10 / 11, .5, 1 / 6, 21 / 22, 1 }
 	equal(#result.bounds, #expected)
 	for index, value in ipairs(expected) do near(result.bounds[index], value) end
 	near(result.eyes[1].fov, math.deg(math.atan(1.2)) * 2)
 	near(result.eyes[1].aspect, 1.2 / .55)
 	equal(result.eyes[1].x, 0)
-	equal(result.eyes[2].x, 1000)
+	equal(result.eyes[2].x, 1200)
 	near(result.eyes[1].offset[1], -.02)
 	near(result.eyes[1].offset[2], .032)
 	near(result.eyes[1].offset[3], .01)
@@ -96,8 +96,8 @@ end)
 test("non-Windows projection flips V only and dimensions remain bounded", function()
 	local ok, result = project(display(), false, 100)
 	equal(ok, true)
-	equal(result.width, 4096)
-	equal(result.height, 2048)
+	assert(result.width <= 16384 and result.height <= 8192)
+	assert(result.width * result.height <= 32000000 and result.limited)
 	near(result.bounds[1], 1 / 12)
 	near(result.bounds[2], 1)
 	near(result.bounds[3], .5)
@@ -113,6 +113,49 @@ test("non-Windows projection flips V only and dimensions remain bounded", functi
 	equal(ok, true)
 	equal(result.width, 32)
 	equal(result.height, 16)
+end)
+
+test("recommended density is preserved after crop instead of capping the envelope at 2048", function()
+	local info = display()
+	info.RecommendedWidth, info.RecommendedHeight = 3056, 3292
+	for _, name in ipairs({ "Left", "Right" }) do
+		info["Projection" .. name][1][3] = name == "Left" and -.24251264333724976 or .24251264333724976
+		info["Projection" .. name][2][3] = -.193187415599823
+	end
+	local ok, result = project(info, true, 1)
+	equal(ok, true)
+	equal(result.width, 7596)
+	equal(result.height, 3928)
+	equal(result.limited, false)
+
+	for _, eye in ipairs(result.eyes) do
+		assert(math.floor((eye.uv[3] - eye.uv[1]) * result.width) >= 3056)
+		assert(math.floor((eye.uv[4] - eye.uv[2]) * result.height) >= 3292)
+	end
+end)
+
+test("resolution scales sample density and budgets preserve optics", function()
+	local info = display()
+	local ok, base = project(info, true, 1)
+	equal(ok, true)
+	local scaledOk, scaled = project(info, true, 1.5)
+	equal(scaledOk, true)
+	equal(scaled.width, base.width * 1.5)
+	equal(scaled.height, base.height * 1.5)
+
+	for _, limits in ipairs({
+		{ width = 2048, height = 1024, pixels = 1000000 },
+		{ width = 16384, height = 8192, pixels = 512 },
+		{ width = 100, height = 20, pixels = 2000 }
+	}) do
+		local limitedOk, limited = project(info, true, 1.5, limits)
+		equal(limitedOk, true)
+		assert(limited.width <= limits.width and limited.height <= limits.height)
+		assert(limited.width * limited.height <= limits.pixels and limited.limited)
+		for index, value in ipairs(base.bounds) do near(limited.bounds[index], value) end
+	end
+	local invalid = project(info, true, 1, { width = 32, height = 16, pixels = 511 })
+	equal(invalid, false)
 end)
 
 test("bounded UV crops reconstruct OpenVR NDC without asymmetric engine views", function()

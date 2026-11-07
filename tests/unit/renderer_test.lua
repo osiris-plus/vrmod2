@@ -40,9 +40,15 @@ local function setup(onUpdate, onView, options)
 		Remove = function(event, name) callbacks[event .. name] = nil end
 	}
 	local texture = { Width = function() return options.width or 200 end, Height = function() return options.height or 100 end, GetName = function() return "test" end }
-	GetRenderTarget = function() return texture end
+	RT_SIZE_LITERAL, MATERIAL_RT_DEPTH_SEPARATE, IMAGE_FORMAT_BGRA8888 = 8, 1, 12
+	GetRenderTargetEx = function(_, _, _, sizeMode, depthMode, flags, rtFlags, format)
+		assert(sizeMode == 8 and depthMode == 1 and flags == 258 and rtFlags == 0 and format == 12)
+		return texture
+	end
 	CreateMaterial = function() return {} end
 	render = {
+		MaxTextureWidth = function() return 16384 end,
+		MaxTextureHeight = function() return 16384 end,
 		PushRenderTarget = function(target) assert(target, "nil render target") stack = stack + 1 currentTarget = target end,
 		PopRenderTarget = function() stack = stack - 1 assert(stack >= 0) currentTarget = nil end,
 		GetRenderTarget = function() return currentTarget end,
@@ -97,7 +103,7 @@ local function setup(onUpdate, onView, options)
 	end
 
 	renderer = createRenderer(backend, projection,
-		{ resolution = number, scale = number, nearZ = number, mirror = mirror, markers = boolean },
+		{ resolution = number, pixelBudget = number, scale = number, nearZ = number, mirror = mirror, markers = boolean },
 		{ peek = function() if not options.missingHmd then return hmd end end },
 		function()
 			if onUpdate then onUpdate(fixture) end
@@ -112,8 +118,8 @@ local function setup(onUpdate, onView, options)
 		end)
 	local prepared, prepareError = renderer.prepare(scope)
 
-	if options.invalidCrop then
-		assert(not prepared and prepareError.code == "texture_crop_invalid")
+	if options.invalidCrop or options.invalidSize then
+		assert(not prepared and prepareError.code == (options.invalidSize and "texture_size_invalid" or "texture_crop_invalid"))
 		assert(#scope.close() == 0)
 		return { error = prepareError }
 	end
@@ -168,6 +174,11 @@ test("subpixel eye crops are rejected before submitting or installing render hoo
 	assert(horizontal.error.code == "texture_crop_invalid")
 	local vertical = setup(nil, nil, { invalidCrop = true, leftUV = { 0, 0, .5, .0001 } })
 	assert(vertical.error.code == "texture_crop_invalid")
+end)
+
+test("actual allocations exceeding the hardware or pixel budget are rejected", function()
+	local fixture = setup(nil, nil, { invalidSize = true, width = 2000, height = 1000 })
+	assert(fixture.error.code == "texture_size_invalid")
 end)
 
 test("scene streaming updates once before both eyes, not on duplicate outer calls", function()

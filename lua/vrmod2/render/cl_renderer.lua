@@ -47,7 +47,12 @@ return function(backend, project, config, tracking, updateFrame, onFault, isCurr
 
 		local ok, info = backend.getDisplay()
 		if not ok then return false, info end
-		ok, display = project(info, system.IsWindows(), config.resolution:GetFloat())
+		local limits = {
+			width = math.min(16384, render.MaxTextureWidth()),
+			height = math.min(8192, render.MaxTextureHeight()),
+			pixels = config.pixelBudget:GetFloat() * 1000000
+		}
+		ok, display = project(info, system.IsWindows(), config.resolution:GetFloat(), limits)
 		if not ok then return false, display end
 
 		ok, info = renderer.preflight()
@@ -58,7 +63,9 @@ return function(backend, project, config, tracking, updateFrame, onFault, isCurr
 		-- Mark unsafe until Finish succeeds: legacy Shutdown cannot cancel an armed hook.
 		ledger.poisoned = true
 		ok, target = backend.shareTexture(function()
-			return GetRenderTarget(name, display.width, display.height)
+			-- Match GetRenderTarget's format/flags without power-of-two resizing.
+			return GetRenderTargetEx(name, display.width, display.height, RT_SIZE_LITERAL,
+				MATERIAL_RT_DEPTH_SEPARATE, 258, 0, IMAGE_FORMAT_BGRA8888)
 		end)
 		if not ok then return false, target end
 		ledger.poisoned = false
@@ -71,6 +78,9 @@ return function(backend, project, config, tracking, updateFrame, onFault, isCurr
 		-- Source may round RT dimensions; viewports must match the actual allocation.
 		display.width, display.height = target:Width(), target:Height()
 		if display.width % 2 ~= 0 then return false, { code = "texture_size_invalid", message = "Stereo atlas width must be even" } end
+		if display.width > limits.width or display.height > limits.height or display.width * display.height > limits.pixels then
+			return false, { code = "texture_size_invalid", message = "Allocated stereo atlas exceeds its render budget" }
+		end
 		display.eyes[2].x = display.width / 2
 
 		for _, eye in ipairs(display.eyes) do
@@ -266,6 +276,11 @@ return function(backend, project, config, tracking, updateFrame, onFault, isCurr
 			restartRequired = ledger.poisoned,
 			threadedRendering = multicore and multicore:GetBool() or false,
 			projection = "symmetric-crop",
+			resolution = display and display.resolution,
+			resolutionLimited = display and display.limited,
+			colorMiB = display and display.width * display.height * 4 / 1048576,
+			recommendedWidth = display and display.recommendedWidth,
+			recommendedHeight = display and display.recommendedHeight,
 			eyeSamples = eyeSamples,
 			submitBounds = bounds,
 			width = display and display.width,

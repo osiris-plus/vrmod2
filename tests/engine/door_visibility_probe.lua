@@ -13,7 +13,8 @@ return function(ids, label, duration)
 		local target = render.GetRenderTarget()
 		if not target or not string.find(target:GetName(), "vrmod2_stereo_", 1, true) then return end
 		local view = render.GetViewSetup(true)
-		if view.width ~= view.height or (view.x ~= 0 and view.x ~= view.width) then return end
+		if view.width ~= target:Width() / 2 or view.height ~= target:Height() then return end
+		if view.x ~= 0 and view.x ~= view.width then return end
 		local key = FrameNumber() .. ":" .. view.x
 		if frames[key] then return frames[key] end
 		local frame = { x = view.x, yaw = view.angles.y, draws = {}, eligible = {}, mainYaw = render.GetViewSetup().angles.y }
