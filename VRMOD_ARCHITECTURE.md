@@ -473,3 +473,11 @@ Engine fixture проверяет проекцию также при ненул�
 Предел raw viewport 2048 на ось сохранён: на исследованной конфигурации эффективный crop около 1648x1716 на глаз. Это осознанный компромисс качества, не скрытое увеличение GPU памяти. PVS, occlusion и portal controls остаются в исходном состоянии; `r_PortalTestEnts`/sv_cheats не требуются. Ручного дорисовывания дверей нет. RenderOverride в engine fixtures служит только наблюдателем с восстановлением прежнего callback.
 
 После загрузки 0.2.2 live-наблюдатель зафиксировал обе двери 1153/1154 в 29 из 29 подходящих кадров для каждого глаза; раньше при прямом взгляде callbacks отсутствовали. Все восемь standalone suites и offscreen-проверка конечной оптической проекции прошли. Диагностические hooks/overrides и сохранённые probe data удалены, временные cvars восстановлены. Повторный SteamVR screenshot этим не проверялся.
+
+## 23. Mapenv Scene Observer (0.2.3)
+
+NxRP mapenv создаёт и прячет обычные clientside models из `RenderScene.csprops`. Владелец stereo-сцены возвращает `true`, поэтому последующие observers этого hook не гарантированно выполняются. В живой VR-сессии observer не вызвался за две секунды, 46 из 94 ближайших чанков оставались незагруженными.
+
+Клиентский адаптер `integrations/cl_mapenv.lua` разрешает текущий observer при каждом вызове и передаёт ему центр HMD перед двумя eye passes. Renderer получает необязательный scene-update callback через composition root и не знает о NxRP/mapenv. Нет рекурсивного replay всего RenderScene, принудительного DrawModel, изменения pool, fade distances или VIS. При отсутствии mapenv/observer адаптер ничего не делает. После внешнего callback renderer проверяет generation до доступа к RT; исключение проходит через обычный frame rollback. Другие RenderScene observers, включая NxRP Eye cache, этим адаптером не заменяются.
+
+Live-проверка 0.2.3: 256 обновлений mapenv на 256 stereo-кадров; все 101 чанк в текущем радиусе загружены. Временный RenderOverride-наблюдатель зарегистрировал 8809/8808 draw-calls левого/правого глаза для 76 различных моделей mapenv, не вызывая отрисовку вне engine callback. Подмены восстановлены. Это проверка streaming и engine draw-calls, не оценка картинки в шлеме. Все восемь standalone suites проходят; renderer suite дополнен отсутствующим adapter/HMD, заменой observer, cadence, Stop и ошибкой в scene callback.

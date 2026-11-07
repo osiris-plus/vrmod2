@@ -109,7 +109,8 @@ local function initialize(definitions, lifetime, runtime, operations, registry)
 		end
 
 		renderer = definitions.renderer(backend, definitions.projection, config, tracking, updateFrame,
-			function(err) session.fail(err) end, function(generation) return session.isCurrent(generation) end)
+			function(err) session.fail(err) end, function(generation) return session.isCurrent(generation) end,
+			definitions.mapenv)
 
 		local steps = {
 			{ name = "preflight", start = function()

@@ -11,5 +11,6 @@ return {
 	{ id = "bindings", path = "input/cl_bindings.lua", realm = "client" },
 	{ id = "actions", path = "input/cl_actions.lua", realm = "client" },
 	{ id = "locomotion", path = "locomotion/cl_locomotion.lua", realm = "client" },
-	{ id = "renderer", path = "render/cl_renderer.lua", realm = "client" }
+	{ id = "renderer", path = "render/cl_renderer.lua", realm = "client" },
+	{ id = "mapenv", path = "integrations/cl_mapenv.lua", realm = "client" }
 }

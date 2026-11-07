@@ -1,4 +1,4 @@
-return function(backend, project, config, tracking, updateFrame, onFault, isCurrent)
+return function(backend, project, config, tracking, updateFrame, onFault, isCurrent, updateScene)
 	local renderer = {}
 	local registry = debug.getregistry()
 	local ledger = rawget(registry, "vrmod2.textures") or { used = 0, poisoned = false }
@@ -96,6 +96,12 @@ return function(backend, project, config, tracking, updateFrame, onFault, isCurr
 	local function drawStereo(generation)
 		if not isCurrent(generation) then return end
 		local hmd = tracking.peek("hmd")
+
+		if hmd and updateScene then
+			updateScene(hmd.pos, hmd.ang, display.eyes[1].fov)
+			if not isCurrent(generation) then return end
+		end
+
 		render.PushRenderTarget(target)
 		pushed = true
 		render.Clear(0, 0, 0, 255, true, true)

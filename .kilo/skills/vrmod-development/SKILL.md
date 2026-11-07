@@ -179,4 +179,12 @@ Live checks:
 
 Native Init may take longer than a short GTerm capture. One observed call reported a delivery timeout despite console subsequently showing running. Read recent console output and current state before retrying; do not consume another texture slot blindly.
 
+Keep Stop and a subsequent reload/Start in separate live tool calls, and verify the queued `gmod_mcore_test` restoration has applied before starting. A combined Stop/load/Start command reproduced a stale restoration overwriting the new session's override; its threading watchdog stopped the session before any eyes rendered. This consumes a texture attempt, not evidence of missing HMD tracking.
+
+### NxRP Mapenv Streaming
+
+`nature/cl_mapenv.lua` streams ordinary clientside models from `RenderScene.csprops`, not a custom model-drawing pass. Returning true from the owned VR scene can starve this observer: the inspected live session had zero calls in two seconds and 46 of 94 nearby chunks unloaded. Production 0.2.3 injects `integrations/cl_mapenv.lua` as an optional scene-update callback, using HMD center before both eyes, without replaying the hook chain or changing mapenv distances/pooling. It looks up the current observer rather than caching a potentially stale closure. Renderer checks generation again after the external call and handles failures through frame rollback. This adapter does not repair/override NxRP's separate `RenderScene.Eye` camera cache.
+
+For diagnostics, `mapenv.chunks` is keyed by chunk tables with boolean values; iterate `for chunk in pairs(mapenv.chunks)`. Compare nearby loaded chunks after allowing the existing incremental streaming budget to advance. Live verification found one mapenv update per owned stereo frame (256/256), all 101 currently nearby chunks loaded, and 76 models with engine draw callbacks in both eyes. Preserve lighting RenderOverride callbacks when instrumenting models, register a cleanup watchdog before mutation, and restore only callbacks still owned by the probe. Use `render.GetViewSetup(true).width`, not `.w`, when recognizing the nested eye viewport. Do not force-draw pooled or culled models as a fix.
+
 Document what was actually checked: mocked behavior, engine state, mirror pixels and hardware experience are different levels of evidence.

@@ -25,6 +25,7 @@ local function setup(onUpdate, onView, options)
 	local scope = createScope()
 	local renderer
 	local fixture = {}
+	local hmd = { pos = {}, ang = {} }
 	debug = setmetatable({ getregistry = function() return registry end }, { __index = debug })
 	SysTime = function() time = time + .001 return time end
 	FrameNumber = function() return frame end
@@ -97,13 +98,18 @@ local function setup(onUpdate, onView, options)
 
 	renderer = createRenderer(backend, projection,
 		{ resolution = number, scale = number, nearZ = number, mirror = mirror, markers = boolean },
-		{ peek = function() return { pos = {}, ang = {} } end },
+		{ peek = function() if not options.missingHmd then return hmd end end },
 		function()
 			if onUpdate then onUpdate(fixture) end
 			return true
 		end,
 		function() faults = faults + 1 active = false scope.close() end,
-		function(generation) return active and generation == 1 end)
+		function(generation) return active and generation == 1 end,
+		options.updateScene and function(pos, angles, fov)
+			assert(pos == hmd.pos and angles == hmd.ang and fov == 90)
+			assert(currentTarget == nil and views % 2 == 0, "scene update must precede both eyes")
+			options.updateScene(fixture)
+		end)
 	local prepared, prepareError = renderer.prepare(scope)
 
 	if options.invalidCrop then
@@ -162,6 +168,57 @@ test("subpixel eye crops are rejected before submitting or installing render hoo
 	assert(horizontal.error.code == "texture_crop_invalid")
 	local vertical = setup(nil, nil, { invalidCrop = true, leftUV = { 0, 0, .5, .0001 } })
 	assert(vertical.error.code == "texture_crop_invalid")
+end)
+
+test("scene streaming updates once before both eyes, not on duplicate outer calls", function()
+	local calls = 0
+	local fixture = setup(nil, nil, { updateScene = function() calls = calls + 1 end })
+	assert(fixture.run() == true and fixture.run() == true)
+	assert(calls == 1 and fixture.views() == 2)
+	fixture.nextFrame()
+	assert(fixture.run() == true and calls == 2 and fixture.views() == 4)
+end)
+
+test("scene update stop cannot render a disposed target", function()
+	local fixture = setup(nil, nil, { updateScene = function(current) current.stop() end })
+	fixture.run()
+	assert(fixture.views() == 0 and fixture.stack() == 0 and fixture.faults() == 0)
+end)
+
+test("scene update errors unwind and fault the current session", function()
+	local fixture = setup(nil, nil, { updateScene = function() error("stream failed") end })
+	fixture.run()
+	assert(fixture.views() == 0 and fixture.stack() == 0 and fixture.faults() == 1)
+end)
+
+test("missing head tracking does not stream from a stale camera", function()
+	local fixture = setup(nil, nil, {
+		missingHmd = true,
+		updateScene = function() error("unexpected update") end
+	})
+	assert(fixture.run() == true and fixture.views() == 0 and fixture.faults() == 0)
+end)
+
+test("mapenv adapter is optional and resolves the current observer without replaying hooks", function()
+	local update = dofile("lua/vrmod2/integrations/cl_mapenv.lua")
+	mapenv = nil
+	update()
+	mapenv = {}
+	local calls = 0
+	local callbacks = {}
+	hook = { GetTable = function() return { RenderScene = callbacks } end }
+	update()
+	callbacks.other = function() error("must not replay RenderScene") end
+	local pos, angles = {}, {}
+	callbacks.csprops = function(actualPos, actualAngles, fov)
+		assert(actualPos == pos and actualAngles == angles and fov == 108)
+		calls = calls + 1
+	end
+	update(pos, angles, 108)
+	callbacks.csprops = function() calls = calls + 2 end
+	update(pos, angles, 108)
+	assert(calls == 3)
+	mapenv = nil
 end)
 
 test("symmetric eye views retain full actual viewport and mirror samples the optical crop", function()
