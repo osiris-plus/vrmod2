@@ -6,6 +6,7 @@ return {
 	{ id = "poseWire", path = "network/sh_pose_wire.lua", realm = "shared" },
 	{ id = "serverPresence", path = "network/sv_presence.lua", realm = "server" },
 	{ id = "clientPresence", path = "network/cl_presence.lua", realm = "client" },
+	{ id = "avatar", path = "avatar/cl_avatar.lua", realm = "client" },
 	{ id = "session", path = "core/cl_session.lua", realm = "client" },
 	{ id = "backend", path = "backend/cl_openvr.lua", realm = "client" },
 	{ id = "projection", path = "render/sh_projection.lua", realm = "client" },

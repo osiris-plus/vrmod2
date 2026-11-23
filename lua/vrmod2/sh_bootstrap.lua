@@ -160,7 +160,8 @@ local function initialize(definitions, lifetime, runtime, operations, registry)
 		operations.stop = session.stop
 		local networkStatus = definitions.clientPresence(lifetime, definitions.poseWire, version.protocol, registry,
 			function() return session.getStatus().state == "running" end, tracking.peek,
-			function() return config.sharePoses:GetBool() end)
+			function() return config.sharePoses:GetBool() end, definitions.avatar,
+			function() return config.remoteMarkers:GetBool() end)
 		operations.probe = backend.probe
 		operations.pose = tracking.get
 		operations.recenter = function()

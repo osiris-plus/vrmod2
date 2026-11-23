@@ -1,4 +1,4 @@
-return function(scope, wire, protocol, registry, active, getPose, share)
+return function(scope, wire, protocol, registry, active, getPose, share, installAvatar, showMarkers)
 	local token, ackAt, nextControl, nextUpload, sequence = 0, -math.huge, 0, 0, 0
 	local desired, compatible, latest, actors
 	local revision = rawget(registry, "vrmod2.presenceRevision") or 0
@@ -89,30 +89,57 @@ return function(scope, wire, protocol, registry, active, getPose, share)
 		return pl
 	end
 
+	local function sample(pl, actor, now)
+		local frame, base = {}, pl:GetPos()
+		local fraction = actor.duration > 0 and math.min(1, (now - actor.at) / actor.duration) or 1
+		for part = 1, 3 do
+			local pose = actor.frame[part]
+			if pose then
+				local previous = actor.previous and actor.previous[part]
+				frame[part] = {
+					pos = base + (previous and LerpVector(fraction, previous.pos, pose.pos) or pose.pos),
+					ang = previous and LerpAngle(fraction, previous.ang, pose.ang) or pose.ang
+				}
+			end
+		end
+		return frame
+	end
+
+	local syncAvatar, hasAvatar
+	if installAvatar then
+		syncAvatar, hasAvatar = installAvatar(scope, function(pl, now)
+			local index = pl:EntIndex()
+			local actor = actors and actors[index]
+			if actor and resolve(index, actor, now) == pl then return sample(pl, actor, now) end
+		end)
+	end
+
+	local function update()
+		tick()
+		if not syncAvatar then return end
+		local visible, now = {}, SysTime()
+		for index, actor in pairs(actors or {}) do
+			local pl = resolve(index, actor, now)
+			if pl then visible[pl] = true end
+		end
+		syncAvatar(visible)
+	end
+
 	local function draw(depth, sky, sky3D)
 		if depth or sky or sky3D or not actors then return end
 		local now = SysTime()
 		for index, actor in pairs(actors) do
 			local pl = resolve(index, actor, now)
-			if pl then
-				local base = pl:GetPos()
-				local fraction = actor.duration > 0 and math.min(1, (now - actor.at) / actor.duration) or 1
-				for part = 1, 3 do
-					local pose = actor.frame[part]
-					if pose then
-						local previous = actor.previous and actor.previous[part]
-						local pos = previous and LerpVector(fraction, previous.pos, pose.pos) or pose.pos
-						local ang = previous and LerpAngle(fraction, previous.ang, pose.ang) or pose.ang
-						local world = base + pos
-						render.DrawWireframeBox(world, ang, mins, maxs, colors[part], true)
-						render.DrawLine(world, world + ang:Forward() * 10, colors[part], true)
-					end
+			if pl and (not hasAvatar or not hasAvatar(pl) or showMarkers()) then
+				for part, pose in pairs(sample(pl, actor, now)) do
+					render.DrawWireframeBox(pose.pos, pose.ang, mins, maxs, colors[part], true)
+					render.DrawLine(pose.pos, pose.pos + pose.ang:Forward() * 10, colors[part], true)
 				end
 			end
 		end
 	end
 
-	for event, callback in pairs({ Think = tick, PostDrawOpaqueRenderables = draw }) do
+	for event, callback in pairs({ Think = update, PostDrawOpaqueRenderables = draw }) do
 		scope.defer(event .. " presence", function() hook.Remove(event, name) end)
 		hook.Add(event, name, callback)
 	end
@@ -125,8 +152,14 @@ return function(scope, wire, protocol, registry, active, getPose, share)
 	end)
 
 	return function()
-		local count, now = 0, SysTime()
-		for index, actor in pairs(actors or {}) do if resolve(index, actor, now) then count = count + 1 end end
-		return { state = status, visible = count }
+		local count, avatars, now = 0, 0, SysTime()
+		for index, actor in pairs(actors or {}) do
+			local pl = resolve(index, actor, now)
+			if pl then
+				count = count + 1
+				if hasAvatar and hasAvatar(pl) then avatars = avatars + 1 end
+			end
+		end
+		return { state = status, visible = count, avatars = avatars }
 	end
 end
