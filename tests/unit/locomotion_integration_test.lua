@@ -38,6 +38,8 @@ local function harness()
 	state.pl = pl
 	local env = setmetatable({ CLIENT = true, SERVER = false, unpack = table.unpack }, { __index = _G })
 	env._G = env
+	env.net = { Receivers = {}, Receive = function(name, callback) env.net.Receivers[name] = callback end }
+	env.Color = function() return {} end
 	env.Vector, env.Angle = vector, angle
 	env.isvector = function(value) return getmetatable(value) == vectorMeta end
 	env.isangle = function(value) return getmetatable(value) == angleMeta end

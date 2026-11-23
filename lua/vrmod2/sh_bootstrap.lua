@@ -158,6 +158,9 @@ local function initialize(definitions, lifetime, runtime, operations, registry)
 			return session.start()
 		end
 		operations.stop = session.stop
+		local networkStatus = definitions.clientPresence(lifetime, definitions.poseWire, version.protocol, registry,
+			function() return session.getStatus().state == "running" end, tracking.peek,
+			function() return config.sharePoses:GetBool() end)
 		operations.probe = backend.probe
 		operations.pose = tracking.get
 		operations.recenter = function()
@@ -176,6 +179,7 @@ local function initialize(definitions, lifetime, runtime, operations, registry)
 				right = tracking.peek("pose_righthand") ~= nil
 			}
 			status.input = actions.status()
+			status.network = networkStatus()
 			status.locomotion = { direction = "hmd", turnRate = config.turnRate:GetFloat(), deadzone = config.deadzone:GetFloat() }
 			return status
 		end
@@ -193,8 +197,10 @@ local function initialize(definitions, lifetime, runtime, operations, registry)
 		lifetime.defer("emergency hook", function() hook.Remove("Think", "vrmod2.emergency") end)
 		hook.Add("Think", "vrmod2.emergency", emergency)
 	else
+		local networkStatus = definitions.serverPresence(lifetime, definitions.poseWire, version.protocol, registry)
 		operations.status = function()
-			return { state = "ready", realm = "server", release = version.release, stage = version.stage, gameplay = false, protocol = version.protocol }
+			return { state = "ready", realm = "server", release = version.release, stage = version.stage,
+				gameplay = false, protocol = version.protocol, network = networkStatus() }
 		end
 	end
 
@@ -230,7 +236,7 @@ local function initialize(definitions, lifetime, runtime, operations, registry)
 	lifetime.defer("shutdown hook", function() hook.Remove("ShutDown", "vrmod2.shutdown") end)
 	hook.Add("ShutDown", "vrmod2.shutdown", function() runtime.dispose() end)
 
-	print("[VRMod2] " .. version.release .. " loaded (" .. (CLIENT and "client" or "server") .. ", local locomotion; no VR pose networking)")
+	print("[VRMod2] " .. version.release .. " loaded (" .. (CLIENT and "client" or "server") .. ", visual pose networking)")
 	vrmod = api
 	rawset(registry, "vrmod2.runtime", runtime)
 	return true

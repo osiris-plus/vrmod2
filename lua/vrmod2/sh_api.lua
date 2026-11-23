@@ -25,8 +25,7 @@ return function(version, operations)
 		return api.GetStatus().state == "running"
 	end
 
-	-- NxRP SprintLimiter consumes this legacy query. Stage B has no server
-	-- membership: a local preview must not grant gameplay eligibility in either realm.
+	-- NxRP consumes this as a gameplay exemption. Visual presence is not eligibility.
 	function api.IsPlayerInVR()
 		return false
 	end

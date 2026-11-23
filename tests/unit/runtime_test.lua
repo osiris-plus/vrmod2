@@ -29,6 +29,8 @@ local function harness()
 		end
 	})
 	local env = setmetatable({ CLIENT = true, SERVER = false, unpack = table.unpack }, { __index = _G })
+	env.net = { Receivers = {}, Receive = function(name, callback) env.net.Receivers[name] = callback end }
+	env.Color, env.Vector = function() return {} end, function() return {} end
 	state.env = env
 	env._G = env
 	env.debug = { getregistry = function() return state.registry end }

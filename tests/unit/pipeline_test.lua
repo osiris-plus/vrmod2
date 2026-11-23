@@ -592,6 +592,9 @@ local function loaderEnvironment(server, mutateManifest)
 	env.SysTime = function() return 10 end
 	env.ErrorNoHalt = function(message) error(message) end
 	env.AddCSLuaFile = function(path) sent[path or "autorun/vrmod2_init.lua"] = true end
+	env.net = { Receivers = {}, Receive = function(name, callback) env.net.Receivers[name] = callback end }
+	env.util = { AddNetworkString = function() end }
+	env.Color, env.Vector = function() return {} end, function() return {} end
 	env.CreateClientConVar = function(_, default)
 		return { GetFloat = function() return tonumber(default) end, GetBool = function() return default ~= "0" end }
 	end
@@ -644,6 +647,7 @@ for _, server in ipairs({ true, false }) do
 		equal(env.vrmod.GetStatus().realm, server and "server" or "client")
 		equal(env.vrmod.GetStatus().gameplay, not server)
 		equal(registry["vrmod2.runtime"].dispose(), true)
+		equal(next(env.net.Receivers), nil)
 		equal(next(commands), nil)
 	end)
 end

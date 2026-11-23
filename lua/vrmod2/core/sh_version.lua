@@ -1,7 +1,7 @@
 return {
-	release = "0.2.4-dev",
+	release = "0.3.0-dev",
 	api = 1,
-	protocol = 0,
+	protocol = 1,
 	storage = 2,
-	stage = "local-smooth-locomotion"
+	stage = "multiplayer-presentation"
 }

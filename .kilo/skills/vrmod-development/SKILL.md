@@ -32,7 +32,7 @@ The user requires a Git commit for every completed milestone in this project. Th
 
 ## Current Boundaries
 
-As of 2026-10-24, version 0.2 adds standard-command smooth locomotion to the A/B preview. There is still no authoritative VR membership, pose networking, avatar IK, pickup, damage or VR weapon actions. `vrmod.IsPlayerInVR` deliberately returns false for the existing NxRP consumer; `vrmod.IsActive()` reports the local session. Do not expand gameplay eligibility via client state.
+Version 0.3 adds visual-only multiplayer presence on top of standard-command smooth locomotion. There is still no gameplay VR membership, avatar IK, pickup, damage or VR weapon actions. `vrmod.IsPlayerInVR` deliberately returns false for the existing NxRP gameplay consumer; `vrmod.IsActive()` reports the local session. See `VRMOD_ARCHITECTURE.md` section 26 for the wire and visibility contract. `vrmod2_share_poses 0` opts out of publishing without disabling local VR or observing other players.
 
 Public commands: `vrmod2_probe`, `vrmod2_start`, `vrmod2_stop`, `vrmod2_recenter`, `vrmod2_status`. F8 and the controller exit action stop preview. A repeated start must be rejected; repeated stop must be safe.
 
