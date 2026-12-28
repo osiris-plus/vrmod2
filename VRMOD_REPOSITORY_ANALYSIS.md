@@ -1,6 +1,6 @@
 # VRMod Source Code Analysis
 
-Date: October 24, 2026.
+Original review: October 24, 2026. See the [December 28 addendum](#metastruct-experimental-branches) for the newer MetaStruct branches and the verified Windows x64 package.
 
 ## Conclusion
 
@@ -125,7 +125,7 @@ Verdict: Pescorr is a source of ideas and specific components to reuse, not a co
 
 ## 3. MetaStruct
 
-MetaStruct is based on the older version 131 and includes a small set of changes. The historical diff examined touched eight Lua files. It did not substantially rework the stereo renderer, the main IK system, or the frame codec.
+The October `vrmod-addon-meta` snapshot is based on the older version 131 and includes a small set of changes. The historical diff examined touched eight Lua files. It did not substantially rework the stereo renderer, the main IK system, or the frame codec. These findings do not describe the later `experimental` branch.
 
 ### Useful changes
 
@@ -255,3 +255,37 @@ No separate LICENSE file or authorship history was found in the package. The ori
 ## Final decision
 
 Catse provides the foundation, Pescorr contributes feature implementations, and MetaStruct illustrates some approaches to security. The native module needs dedicated engineering support. The main value of a custom fork should come from well-integrated subsystems, server-side security, and a reliable lifecycle, not simply from adding more features.
+
+## MetaStruct experimental branches
+
+December 28, 2026. Both clean local checkouts matched the corresponding branch tips in `Metastruct/vrmod-addon` at the time of review. Paths are relative to `C:\Users\usr\work\`.
+
+| Directory | Branch and revision | Scope |
+| --- | --- | --- |
+| `__gmod\vrmod-meta-experimental-module` | [experimental-module: e231154](https://github.com/Metastruct/vrmod-addon/tree/e231154bfbd93c69ecdb545a64e55c7d7b1ac0d7) | OpenVR module based on Pescorr's semiofficial v103 |
+| `__gmod\vrmod-meta-experimental` | [experimental: 56e6691](https://github.com/Metastruct/vrmod-addon/tree/56e6691287242613c3c6fc9d6394ab3a0fdf873e) | Python1320's experimental Lua addon, still reporting addon version 131 |
+
+### Windows x64 package
+
+The downloaded `windows-modules.zip` matched the [published artifact digest](https://api.github.com/repos/Metastruct/vrmod-addon/actions/runs/52208594078/artifacts) for [Build Modules #4](https://github.com/Metastruct/vrmod-addon/actions/runs/52208594078). Both installed x64 DLLs matched their entries in that ZIP. The native checkout's `release/` directory contains the earlier v103 binaries, not this build.
+
+| Artifact or path relative to `GarrysMod/` | SHA-256 |
+| --- | --- |
+| `windows-modules.zip` | `ea6be6b130ac15b666ccd9bd32f4e7674c9f1e7353765844efbfd9eb1362cf27` |
+| `garrysmod/lua/bin/gmcl_vrmod_win64.dll` | `54c5680459fc1606779c731a023fbef594c49107cddc8a7408f677043553e994` |
+| `bin/win64/openvr_api.dll` | `bab8ac6ef64e68a9ca53315b0014d131088584b2efdfa6db511d67ec03cfcb4a` |
+
+This verifies the installed files against the CI package, not runtime behavior. The Windows workflow uses OpenVR 2.15.6 without SRanipal. It checks DLL loading and the two GMod entry points, not a VR session. No DLL was loaded locally during this review.
+
+### Compatibility with VRMod2
+
+- `src/vrmod.cpp:378-386,1751-1845` exposes all 14 functions required by `lua/vrmod2/backend/cl_openvr.lua`. `GetVersion()` returns **20** for the base API, while `GetSemiVersion()` returns **103** for the extensions. VRMod2 accepts base 20. Its current probe reports the legacy limit of 64 actions, not the 128 actions and 16 action sets advertised by this module's `GetModuleInfo()`.
+- `src/vrmod.cpp:761-854,916-990` retains the display matrices, reused pose table, fresh texture allocation between `ShareTextureBegin` and `ShareTextureFinish`, and `uMin, vMin, uMax, vMax` order per eye. Keep the existing pose clearing, bounded UV crops, and four-attempt allocation budget. The module does not expose a way to register an existing RT.
+- `src/vrmod.cpp:1135-1195` returns `false` from `SetThreadedFrames` on Windows. The D3D9 query loop now makes at most 100 attempts, but that is not a wall-clock deadline for the whole frame or for `WaitGetPoses`. The Linux submission path does not establish Windows multicore support.
+- Unlike the version 23 source in section 4, this module implements `IsDashboardVisible`, `GetFrameTiming`, and `GetSkeletalBoneData`. They are not active VRMod2 features. Skeletal data requires a skeleton action in the manifest.
+
+### Lua references
+
+The experimental addon uses symmetric overscan and per-eye UV crops rather than `ViewData.offcenter`. Its restart path still allocates a fresh stereo RT. See `lua/vrmod/core/session.lua:423-484,510-513,575-592`. Other useful references are action release handling in `core/session.lua:332-366` and player rebinding after a full update in `core/state.lua:76-166`, both under `lua/vrmod/`.
+
+The LuaJIT harness in `tests/lib/world.lua`, `tests/lib/harness.lua`, and `tests/run.lua` simulates clients, poses, and actions offline. It mocks module 21 and texture submission. It is not an interactive headset emulator and cannot validate the new DLL, GPU synchronization, or headset output.

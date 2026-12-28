@@ -53,9 +53,17 @@ The fix lives in the separate DarkRP repository, not the VR addon. Run `lua52 te
 
 Bindings v2 migrates existing v1 files into a separate directory. Old files stay untouched; other mappings/parameters survive; the explicitly requested A/click jump replaces just that component. Existing valid v2 files stay untouched. Test duplicate jump sources, malformed legacy data, partial writes and repeated migration. Do not delete user DATA bindings as a debugging shortcut.
 
-## Verified Native Artifact
+## Native Artifact Verification
 
-Windows x64 installed module reported 21 and matched the bundled reference artifact:
+### MetaStruct experimental (Windows x64, December 28, 2026)
+
+The installed module and OpenVR dependency matched the `windows-modules` artifact from [Actions run 52208594078](https://github.com/Metastruct/vrmod-addon/actions/runs/52208594078). See [the repository analysis](../../../VRMOD_REPOSITORY_ANALYSIS.md#metastruct-experimental-branches) for both local checkouts, pinned revisions, and SHA-256 values. For a new build, compare the downloaded ZIP to the run's artifact digest, then compare each installed DLL to the corresponding archive entry. The checkout's `release/` binaries are not the experimental build.
+
+This was a disk and source check, not an in-game probe. On the first live check, expect `vrmod2_probe` to report base version 20, not 103. The optional `GetSemiVersion()` and `GetModuleInfo()` describe the extension API. Do not identify a particular build from either version number alone. Verify tracking, actions, and both eye passes separately. On Windows, `SetThreadedFrames` returns false, and the bounded GPU query loop does not bound `WaitGetPoses`. Keep the existing multicore precaution and fresh texture budget.
+
+### Historical baseline
+
+The previous Windows x64 module reported 21 in-game and matched the bundled reference artifact:
 
 ```text
 SHA256 38795D7CA9A25ECD34BBBB557ACDBB3CA947B241DBFA6E554CA6B54C8EFA4155
@@ -64,7 +72,7 @@ SHA256 38795D7CA9A25ECD34BBBB557ACDBB3CA947B241DBFA6E554CA6B54C8EFA4155
 
 The provided reference C++ source returns 23. Artifact identity does not establish that the DLL was built from this source. Optional Pescorr v103 wrappers do not implement missing native exports.
 
-Verified installed v21 bounds order, also matching the inspected v23 source:
+Verified v21 bounds order, also matching the inspected v23 and MetaStruct experimental sources:
 
 ```text
 left.uMin, left.vMin, left.uMax, left.vMax,
