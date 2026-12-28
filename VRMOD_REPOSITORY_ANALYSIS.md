@@ -1,257 +1,257 @@
-# Анализ исходников VRMod
+# VRMod Source Code Analysis
 
-Дата: 24 октября 2026 года.
+Date: October 24, 2026.
 
-## Вывод
+## Conclusion
 
-Для собственного VRMod разумнее использовать оригинал Catse как исходную Lua-базу, а остальные проекты как доноров отдельных подсистем. Объединять деревья целиком нельзя: различаются сетевой протокол, генерация bindings, управление вводом и жизненный цикл ресурсов.
+For a custom version of VRMod, it makes more sense to start with Catse's original Lua code and borrow individual subsystems from the other projects. The source trees cannot be merged wholesale: the projects differ in their network protocols, binding generation, input handling, and resource lifecycles.
 
-Оригинал также требует исправлений перед использованием на публичном RP-сервере. Приоритеты: серверная валидация, надёжные запуск/остановка и согласованный контракт с нативным модулем.
+The original also needs fixes before it can be used on a public RP server. The priorities are server-side validation, reliable startup and shutdown, and a consistent contract with the native module.
 
-Это статический анализ предоставленных локальных исходников. DLL не запускались, сборки, проверки со шлемом и в игре не проводились. Указанные дефекты подтверждены чтением кода, но их проявления в движке не воспроизводились. Соответствие приложенных бинарников исходникам не установлено.
+This analysis was limited to a static review of the local source code provided. No DLLs were run, no builds were performed, and no tests were conducted with a headset or in the game. Code inspection confirmed the defects listed here, but their effects were not reproduced in the engine. The review did not establish whether the supplied binaries match the source code.
 
-## Исследованные проекты
+## Projects examined
 
-Все перечисленные ниже пути репозиториев находятся в `C:\Users\usr\work\`.
+All repository paths listed below are under `C:\Users\usr\work\`.
 
-| Каталог | Исследованное состояние | Роль |
+| Directory | Snapshot examined | Role |
 | --- | --- | --- |
-| `vrmod-addon` | `d9580f4fcf0889e44d172dbd9f974e10db01585e`, Lua 134 | Базовая реализация Catse |
-| `vrmod-pescorr-repo` | `a04547ebd7003e3a09e8a86e788692ee8a5c86a5`, Lua 133 | Расширенный форк Pescorr |
-| `vrmod-addon-meta` | `89fc805638ec847da004d46313ab76893117961a`, Lua 131 | Небольшой набор патчей MetaStruct |
-| `vrmod-module-master` | Исходники возвращают native version 23; Git SHA не зафиксирован | Нативный OpenVR-мост |
-| `slimevr_fix_vrmod_unofficial_fbt_patch_3704294590` | Извлечённый пакет без Git-истории | Дополнительные SlimeVR bindings |
+| `vrmod-addon` | `d9580f4fcf0889e44d172dbd9f974e10db01585e`, Lua 134 | Catse's base implementation |
+| `vrmod-pescorr-repo` | `a04547ebd7003e3a09e8a86e788692ee8a5c86a5`, Lua 133 | Pescorr's extended fork |
+| `vrmod-addon-meta` | `89fc805638ec847da004d46313ab76893117961a`, Lua 131 | A small set of patches from MetaStruct |
+| `vrmod-module-master` | The source code reports native version 23; Git SHA not recorded | Native OpenVR bridge |
+| `slimevr_fix_vrmod_unofficial_fbt_patch_3704294590` | Extracted package with no Git history | Additional SlimeVR bindings |
 
-Локальный каталог оригинала настроен на remote `osiris-plus/vrmod-addon`, а MetaStruct является worktree того же Git-репозитория. Названия каталогов не гарантируют соответствия последним upstream-версиям. Выводы относятся к исследованным снимкам. Полная чистота дерева MetaStruct Git-командами не подтверждена.
+The local copy of the original project uses `osiris-plus/vrmod-addon` as its remote. MetaStruct is a worktree of the same Git repository. The directory names do not guarantee that these copies match the latest upstream versions. The findings apply to the snapshots examined. Git commands did not confirm that the MetaStruct working tree was entirely clean.
 
-В ссылках ниже пути относительно соответствующего репозитория. Номера строк относятся к состоянию на дату анализа.
+The paths in the references below are relative to the respective repositories. Line numbers refer to the code as it stood on the date of the analysis.
 
-## 1. Оригинал Catse
+## 1. Catse's original VRMod
 
-### Архитектура
+### Architecture
 
-- Нативный модуль получает параметры дисплея, tracking и SteamVR actions, передаёт текстуру compositor.
-- Lua переводит tracking в мировые координаты, обрабатывает ввод и движение.
-- Stereo renderer дважды вызывает `render.RenderView` для левого и правого глаза.
-- Клиентский IK размещает тело и руки по полученным позам.
-- Сервер принимает VR-состояние и позы, обслуживает взаимодействия и ретранслирует данные.
+- The native module retrieves display parameters, tracking data, and SteamVR actions and submits the texture to the compositor.
+- Lua converts tracking data to world coordinates and handles input and movement.
+- The stereo renderer calls `render.RenderView` twice, once for each eye.
+- Client-side IK uses the received poses to position the body and arms.
+- The server receives VR state and pose data, handles interactions, and relays the data.
 
-Ключевые файлы под `lua/vrmod/`: `vrmod.lua`, `vrmod_network.lua`, `vrmod_locomotion.lua`, `vrmod_character.lua`, `vrmod_character_fbt.lua`.
+Key files under `lua/vrmod/`: `vrmod.lua`, `vrmod_network.lua`, `vrmod_locomotion.lua`, `vrmod_character.lua`, `vrmod_character_fbt.lua`.
 
-Загрузчик `lua/autorun/vrmod_init.lua:1–15` включает числовые подкаталоги, затем корневую папку. Это простой include-loader, не система зависимостей и управляемой выгрузки.
+The loader in `lua/autorun/vrmod_init.lua:1–15` includes files from the numbered subdirectories first, then from the root directory. It is a simple include loader, not a system for managing dependencies or unloading code.
 
-### Что сохранять
+### What to keep
 
-- Публичный namespace `vrmod` и распространённые hooks для совместимости.
-- Разделение native backend и Lua gameplay/presentation.
-- Относительные сетевые координаты и интерполяцию удалённых игроков.
-- Расчёт IK один раз на кадр с использованием результата для обоих глаз.
-- Профили offsets обычного оружия.
-- Проверки массы, физики и CPPI в обычном pickup.
+- The public `vrmod` namespace and commonly used hooks for compatibility.
+- The separation between the native backend and the Lua gameplay and presentation code.
+- Relative coordinates for network updates and interpolation for remote players.
+- A single IK calculation per frame, with the result reused for both eyes.
+- Offset profiles for standard weapons.
+- Mass, physics, and CPPI checks in the standard pickup logic.
 
-Оружейная поддержка адаптирует обычные SWEP: размещает viewmodel у руки и согласует направление стрельбы с muzzle. Это не универсальная система двуручного оружия и физической перезарядки.
+The weapon code adapts standard SWEPs by positioning the viewmodel at the player's hand and aligning the firing direction with the muzzle. It is not a general-purpose system for two-handed weapons and physical reloading.
 
-FBT уже присутствует в оригинале: таз, две стопы, калибровка и отдельный solver. Сидячий режим, пространственный HUD, VR-меню, flashlight и SRanipal также являются общей базой, а не самостоятельными преимуществами форков.
+The original already supports FBT, with tracking for the pelvis and both feet, calibration, and a dedicated solver. Seated mode, the spatial HUD, VR menus, the flashlight, and SRanipal are also part of the shared baseline, not unique advantages of the forks.
 
-### Проблемы
+### Issues
 
-**Серверная безопасность:**
+**Server-side security:**
 
-- `lua/vrmod/vrmod_climbing.lua:999–1002`: `vrmod_ladderteleport` непосредственно вызывает `SetPos` с клиентским вектором, без проверки VR-состояния, лестницы, дистанции или разрешений.
-- `vrmod_climbing.lua:978–997`: клиент меняет общее состояние climbing/map ladders без достаточной авторизации.
-- `vrmod_network.lua:576–596`: недостаточная пространственная валидация pose/muzzle.
-- `vrmod_pickup.lua:195–203`: доверие клиентским hand transforms и скоростям броска.
-- `1/vrmod_doors.lua:211–215`: недостаточная собственная проверка entity, класса и дистанции перед `Use`.
-- `vrmod_character_fbt.lua:7–37`: calibration handlers требуют проверки состояния, entity, содержимого и частоты запросов.
+- `lua/vrmod/vrmod_climbing.lua:999–1002`: `vrmod_ladderteleport` calls `SetPos` directly with a client-supplied vector without checking VR state, the ladder, distance, or permissions.
+- `vrmod_climbing.lua:978–997`: The client can change the shared state of climbing and map ladders without adequate authorization.
+- `vrmod_network.lua:576–596`: Spatial checks on pose and muzzle data are insufficient.
+- `vrmod_pickup.lua:195–203`: The server trusts client-supplied hand transforms and throw velocities.
+- `1/vrmod_doors.lua:211–215`: The handler's own checks on the entity, its class, and the distance before calling `Use` are insufficient.
+- `vrmod_character_fbt.lua:7–37`: The calibration handlers need to check the state, entity, request contents, and request rate.
 
-**Жизненный цикл:**
+**Lifecycle:**
 
-- Локальные ресурсы не всегда отделены от присутствия удалённых VR-игроков. `VRMod_Start/Exit` относятся не только к LocalPlayer.
-- `vrmod_character_hands.lua:99–104`: cleanup floating hands не фильтрует локального игрока.
-- `vrmod_character_fbt.lua:512–516,545–551`: удаляются все `BuildBonePositions` callbacks игрока, включая потенциально чужие.
-- Нет общего rollback при любой ошибке частичного запуска.
-- Требуется централизованное освобождение удерживаемых input actions при выходе и потере tracking.
+- Local resource management is not always independent of the presence of remote VR players. The `VRMod_Start/Exit` hooks are not limited to LocalPlayer.
+- `vrmod_character_hands.lua:99–104`: Cleanup for floating hands does not check whether the player is local.
+- `vrmod_character_fbt.lua:512–516,545–551`: Cleanup removes all of the player's `BuildBonePositions` callbacks, potentially including ones registered by other code.
+- There is no common rollback mechanism for errors that occur partway through startup.
+- A central mechanism is needed to release held input actions on exit or when tracking is lost.
 
-**Масштабирование:** `vrmod_network.lua:592–596` пересылает поток поз всем, кроме отправителя, без фильтрации получателей по интересу/видимости.
+**Scalability:** `vrmod_network.lua:592–596` forwards the pose stream to everyone except the sender without filtering recipients by interest or visibility.
 
-Вердикт: наиболее обозримая Lua-база, но не готовое безопасное серверное ядро.
+Verdict: This is the easiest Lua codebase to follow, but it is not a secure, ready-to-use server core.
 
 ## 2. Pescorr
 
-Самый богатый источник дополнительных возможностей, но неоднородный по качеству. Законченные инструменты соседствуют с экспериментами, дублирующими реализациями и небезопасными серверными механиками.
+Pescorr offers the widest range of additional features, but quality varies. Fully developed tools sit alongside experiments, duplicate implementations, and unsafe server-side mechanics.
 
-Основной код находится под `lua/vrmodunoffcial/`.
+The main code is under `lua/vrmodunoffcial/`.
 
-### Полезные доноры
+### Subsystems worth reusing
 
-| Подсистема | Реализовано | Подход к переносу |
+| Subsystem | Existing implementation | How to port it |
 | --- | --- | --- |
-| Input remapping | Raw actions, walking/driving mappings, wizard | Встроить в единый input pipeline |
-| Калибровка | Height wizard, seated offsets, presets под playermodel | Хороший кандидат раннего этапа |
-| Оружейные профили | Muzzle direction, foregrip и magazine bones | Основа конфигурации разных SWEP |
-| Двуручный хват | Foregrip detection, proximity, hold/toggle, параметры вращения | Один weapon pose solver |
-| VR-интерфейсы | Favorites, quick menu, клавиатура, clipboard | Переносить отдельно от ядра |
-| Транспорт | LVS, Glide, simfphys, batching ввода | Выбрать нужные адаптеры и унифицировать |
-| IK guards | Ограничения `acos`, проверки знаменателей и matrices | Небольшие самостоятельные патчи |
+| Input remapping | Raw actions, walking and driving mappings, setup wizard | Integrate into a single input pipeline |
+| Calibration | Height calibration wizard, seated offsets, presets for each player model | A good candidate for an early phase |
+| Weapon profiles | Muzzle direction, foregrip and magazine bones | Use as a starting point for configuring different SWEPs |
+| Two-handed grip | Foregrip detection, proximity checks, hold/toggle modes, rotation parameters | Use a single weapon pose solver |
+| VR interfaces | Favorites, quick menu, keyboard, clipboard | Port separately from the core |
+| Vehicles | LVS, Glide, simfphys, input batching | Select the required adapters and standardize them |
+| IK guards | Clamping inputs to `acos`, checking denominators and matrices | Port as small, independent patches |
 
-Характерные файлы: `vrmod_lua_keybinding.lua`, `vrmod_keybinding_wizard.lua`, `vrmod_playermodel_presets.lua`, `vrmod_muzzle_bone_override.lua`, `3/vrmod_foregripmode.lua`.
+Representative files: `vrmod_lua_keybinding.lua`, `vrmod_keybinding_wizard.lua`, `vrmod_playermodel_presets.lua`, `vrmod_muzzle_bone_override.lua`, `3/vrmod_foregripmode.lua`.
 
-Raw remapping нельзя переносить без пересмотра release semantics: несколько физических кнопок для одного action должны агрегироваться, а смена walking/driving схемы должна освобождать старые состояния. Глобальные detours native input functions лучше заменить явной стадией pipeline.
+Porting raw input remapping requires revisiting how releases work. If several physical buttons map to one action, their states must be combined. Switching between walking and driving mappings must release inputs held under the previous mapping. An explicit stage in the input pipeline would be preferable to global detours on native input functions.
 
-### Что не переносить целиком
+### What not to port wholesale
 
-- Загрузчик: переключатели файлов не обеспечивают dependency graph, unload и rollback. Дополнительные autorun-пути могут повторно включать код оригинала.
-- Locomotion: несколько вариантов копируют один механизм и используют пересекающиеся hooks. Нужен один параметризуемый контроллер.
-- Blanket optimization presets: меняют глобальные cvars и объекты с неполным восстановлением исходного состояния. Выигрыш FPS не измерен.
-- Автоматические restart-workarounds: не заменяют корректное владение native/RT-ресурсами.
-- Физическую перезарядку как готовую multiplayer-систему: в `4/vrmod_magbonesystem.lua:12–14,278–291,345–395` серверный блок вложен в клиентскую область и недостижим, а ammo/clip меняются клиентом.
+- Loader: File toggles do not provide a dependency graph, unloading, or rollback. Additional autorun paths may include the original code a second time.
+- Locomotion: Several variants duplicate the same mechanism and use overlapping hooks. A single configurable controller is needed.
+- Blanket optimization presets: These change global cvars and objects without fully restoring their original state. The effect on FPS was not measured.
+- Automatic restart workarounds: These are no substitute for proper ownership of native and RT resources.
+- Physical reloading as a ready-to-use multiplayer system: In `4/vrmod_magbonesystem.lua:12–14,278–291,345–395`, the server block is nested inside a client-only section and is unreachable. The client changes the ammo and clip counts.
 
-Полноценного многопоточного stereo renderer нет: активный путь остаётся двумя последовательными `RenderView`.
+There is no fully multithreaded stereo renderer. The active rendering path still makes two sequential calls to `RenderView`.
 
-`19/vrmod_desktop_mirror_cl.lua` захватывает framebuffer Garry’s Mod и показывает его в VR. Это fallback для VGUI, не захват Windows desktop.
+`19/vrmod_desktop_mirror_cl.lua` captures the Garry's Mod framebuffer and displays it in VR. This is a fallback for VGUI, not a capture of the Windows desktop.
 
-### Серверные блокеры
+### Server-side blockers
 
-- `9/vrmod_test_pickup_entspawn.lua:3–34`: создание entity по клиентским classname/transform без allowlist, permission и обычных spawn limits. Имя `test` не исключает файл из загрузки.
-- `5/vrmod_melee_global.lua:494–552`: клиент задаёт damage и target без достаточной серверной реконструкции попадания.
-- `16/vrmod_ragdoll_grab_sv.lua:54–90,103–125`: превращение NPC в ragdoll без достаточных proximity/permission checks.
-- `2/vrmod_holster_dupe.lua:113–178,212–244`: duplication/storage без полноценной проверки ownership.
-- `9/vrmod_test_pickup_entteleport.lua:47–75`: перенос entity без согласованной серверной CPPI-политики.
-- `vrmod_pickup.lua:172–195`: в режиме по умолчанию CPPI-проверка обходится, поскольку находится только в другой ветке настройки.
+- `9/vrmod_test_pickup_entspawn.lua:3–34`: The code creates entities using a client-supplied classname and transform without checking an allowlist, permissions, or the usual spawn limits. Having `test` in the filename does not prevent the file from loading.
+- `5/vrmod_melee_global.lua:494–552`: The client specifies the damage and target, and the server does not adequately reconstruct the hit.
+- `16/vrmod_ragdoll_grab_sv.lua:54–90,103–125`: NPCs can be turned into ragdolls without adequate proximity or permission checks.
+- `2/vrmod_holster_dupe.lua:113–178,212–244`: Duplication and storage lack thorough ownership checks.
+- `9/vrmod_test_pickup_entteleport.lua:47–75`: Entities are moved without a consistent server-side CPPI policy.
+- `vrmod_pickup.lua:172–195`: The default mode bypasses the CPPI check because it runs only in another configuration branch.
 
-Протокол также отличается от оригинала 134: join не содержит двух float-параметров аватара. Сетевые файлы нельзя взаимозаменять.
+The protocol also differs from that of the original version 134: the join message omits two floating-point avatar parameters. The networking files are not interchangeable.
 
-Вердикт: библиотека идей и конкретных доноров, не production-база целиком.
+Verdict: Pescorr is a source of ideas and specific components to reuse, not a codebase to adopt wholesale for production.
 
 ## 3. MetaStruct
 
-Старая база 131 с небольшим набором изменений. В исследованной исторической дельте затронуто восемь Lua-файлов; stereo renderer, основная IK и frame codec существенно не переработаны.
+MetaStruct is based on the older version 131 and includes a small set of changes. The historical diff examined touched eight Lua files. It did not substantially rework the stereo renderer, the main IK system, or the frame codec.
 
-### Полезные изменения
+### Useful changes
 
-- `lua/vrmod/1/vrmod_doors.lua:208–236`: VR membership, whitelist дверей, PVS и дистанция.
-- `vrmod_locomotion.lua:2–30`: ограничения назначения и `VRMod_CanTeleport`.
-- `vrmod_pickup.lua:195–210`: начальная проверка позиции руки.
-- `vrmod_ui_chat.lua:8–35`: hook замены стандартных nametags.
-- `vrmod_sranipal.lua:467–486`: `IsValid` игрока при cleanup.
+- `lua/vrmod/1/vrmod_doors.lua:208–236`: A door whitelist and checks for VR membership, PVS, and distance.
+- `vrmod_locomotion.lua:2–30`: Teleport destination restrictions and `VRMod_CanTeleport`.
+- `vrmod_pickup.lua:195–210`: An initial check of the hand position.
+- `vrmod_ui_chat.lua:8–35`: A hook for replacing the default name tags.
+- `vrmod_sranipal.lua:467–486`: An `IsValid` check on the player during cleanup.
 
-### Ограничения
+### Limitations
 
-- PVS не заменяет прямую видимость или досягаемость руки.
-- Дистанции 512/1024/2048 units сами по себе не обеспечивают естественное взаимодействие.
-- Телепорт не проверяет свободный player hull и допустимый маршрут.
-- Permission semantics телепорта меняются: вместо явного разрешения местами проверяется отсутствие явного запрета. Это не безусловное ужесточение.
-- `vrmod_pickup.lua:219–230`: дополнительные ветки отказа возвращают `nil`, хотя caller блокирует только при `false`.
-- `vrmod_character_hands.lua:103–114`: cleanup содержит регрессию восстановления `RenderOverride`.
-- Размеры chat panel, RT и положение поля ввода несогласованы.
-- Старый join payload несовместим с добавленными параметрами оригинала 134.
+- A PVS check is no substitute for checking line of sight or whether the hand can reach the target.
+- Distance limits of 512, 1024, or 2048 units alone do not ensure natural interactions.
+- The teleport code checks neither clearance for the player hull nor the validity of the route.
+- Teleport permissions work differently: in some places, the code checks only that teleportation is not explicitly denied rather than requiring explicit permission. This is not uniformly stricter.
+- `vrmod_pickup.lua:219–230`: Additional failure paths return `nil`, but the caller blocks the action only on `false`.
+- `vrmod_character_hands.lua:103–114`: Cleanup introduces a regression in how `RenderOverride` is restored.
+- The chat panel dimensions, RT dimensions, and input field position are inconsistent with one another.
+- The old join payload is incompatible with the parameters added in the original version 134.
 
-Вердикт: переносить отдельные security/API-патчи с переработкой. Преимущества по FPS, stereo или новой IK исходниками не подтверждены.
+Verdict: Rework and port selected security and API patches. The source code does not confirm any gains in FPS or stereo rendering or any benefits from a new IK system.
 
-## 4. Нативный модуль
+## 4. Native module
 
-Весь основной native-код расположен в `src/vrmod.cpp`.
+All the core native code is in `src/vrmod.cpp`.
 
-### Возможности
+### Capabilities
 
-- OpenVR, не OpenXR.
+- OpenVR, not OpenXR.
 - Windows: D3D9 game texture → shared resource → D3D11 → OpenVR compositor.
-- Linux: перехват создания OpenGL-текстуры через ToGL.
-- HMD/controller/tracker poses, SteamVR actions и haptics.
-- Пять finger curls на руку; полного skeletal bone API нет.
-- Body IK, networking и SlimeVR-протокол не реализованы нативно.
-- Native Vulkan backend отсутствует.
+- Linux: Intercepts OpenGL texture creation via ToGL.
+- Poses for the HMD, controllers, and trackers, plus SteamVR actions and haptics.
+- Five finger curl values per hand; no full skeletal bone API.
+- No native implementation of body IK, networking, or the SlimeVR protocol.
+- No native Vulkan backend.
 
-### Несогласованность версий
+### Version mismatch
 
-| Компонент | Контракт |
+| Component | Contract |
 | --- | --- |
-| Оригинальный Lua | Module 20–21 |
-| Исследованный C++ | `GetVersion()` возвращает 23 |
-| Pescorr | Base version и optional `GetSemiVersion`, wrappers расширений 103 |
+| Original Lua code | Module 20–21 |
+| C++ code examined | `GetVersion()` returns 23 |
+| Pescorr | Base version and optional `GetSemiVersion`; wrappers for version 103 extensions |
 
-Доказательства: `vrmod-addon/lua/vrmod/0/vrmod_api.lua:1–3,38–53` и `vrmod-module-master/src/vrmod.cpp:119–122`.
+Evidence: `vrmod-addon/lua/vrmod/0/vrmod_api.lua:1–3,38–53` and `vrmod-module-master/src/vrmod.cpp:119–122`.
 
-Сборку этих C++-исходников неизменённый оригинальный Lua отвергнет как неизвестную версию. Optional wrappers Pescorr для overlays, events, frame timing и полного skeleton API не доказывают наличия соответствующих native exports: в этом C++ их нет.
+The unmodified original Lua code would reject a build of this C++ source as an unknown version. Pescorr's optional wrappers for overlays, events, frame timing, and the full skeleton API do not prove that the corresponding native exports exist. The C++ code examined does not provide them.
 
-### Исправления до собственной поставки
+### Fixes needed before shipping a custom build
 
-- `src/vrmod.cpp:237–256`: накопление action sets без достаточной проверки общей ёмкости, небезопасное копирование имени.
-- `179–233`: хрупкий manifest parser и некорректная повторная регистрация manifest.
-- `316–355`: исчезнувшие/невалидные позы не удаляются из переиспользуемой таблицы.
-- `312–321,359–399`: часть результатов OpenVR API используется без проверки успеха и validity.
-- `444–449,505–512`: неполное освобождение COM references.
-- `416–434`: изменение исполняемых байтов для перехвата создания текстуры; зависимость от внутренних структур движка.
-- `477–483`: GPU busy-wait без timeout.
-- `491–516,607–609`: неполные rollback/shutdown/unload.
+- `src/vrmod.cpp:237–256`: The code accumulates action sets without adequately checking total capacity and copies the name unsafely.
+- `179–233`: The manifest parser is fragile, and the code handles repeat registration of the manifest incorrectly.
+- `316–355`: Missing or invalid poses are not removed from the reused table.
+- `312–321,359–399`: The code uses some OpenVR API results without checking whether the calls succeeded or the results are valid.
+- `444–449,505–512`: Not all COM references are released.
+- `416–434`: The code modifies executable bytes to intercept texture creation and depends on internal engine structures.
+- `477–483`: The code busy-waits for the GPU without a timeout.
+- `491–516,607–609`: Rollback, shutdown, and unloading are incomplete.
 
-Расширенный manifest Pescorr с raw input может содержать 73 actions, а этот модуль обрабатывает максимум 64. Это отдельная несовместимость, не решаемая номером версии.
+Pescorr's extended manifest with raw input can contain 73 actions, but this module handles at most 64. This is a separate incompatibility that a version number alone cannot resolve.
 
-Build scripts фиксируют ревизии зависимостей, но не обеспечивают полную воспроизводимость и происхождение всех bundled DLL. Приложенные бинарники нельзя автоматически считать соответствующими этому исходнику.
+The build scripts pin dependency revisions, but they do not guarantee fully reproducible builds or establish the provenance of every bundled DLL. The supplied binaries cannot be assumed to match this source code.
 
-Вердикт: reference backend, требующий native safety, согласования API и проверяемой цепочки сборки/поставки.
+Verdict: This is a reference backend that needs safety fixes in the native code, API alignment, and a verifiable build and distribution process.
 
 ## 5. SlimeVR FBT patch
 
-Относительно предоставленного оригинала изменён один Lua-файл: `lua/vrmod/vrmod_steamvr_bindings.lua`.
+Only one Lua file differs from the original version provided: `lua/vrmod/vrmod_steamvr_bindings.lua`.
 
-Добавлены controller types:
+Added controller types:
 
 - `slimevr_tracker_waist`
 - `slimevr_tracker_left_foot`
 - `slimevr_tracker_right_foot`
 
-Они используют уже существующие waist/foot pose actions. Нового solver, исправления калибровки или drift compensation нет.
+These use the existing waist and foot pose actions. The patch adds no new solver, calibration fix, or drift compensation.
 
-Переносить стоит поддержку controller types, не весь аддон. Миграция bindings должна учитывать версию целевого генератора: у Pescorr она уже выше, и простое копирование условия патча может не создать новые файлы. Нужно сохранять raw actions и все reset/regeneration paths.
+Port support for these controller types, not the entire addon. Binding migration must account for the version of the target generator. Pescorr's generator already has a higher version number, so simply copying the condition from the patch may not generate new files. Preserve raw actions and all reset and regeneration paths.
 
-В пакете не найден отдельный LICENSE или история авторства. Это оставляет вопрос происхождения добавлений; omission upstream notice также требует внимания при распространении.
+No separate LICENSE file or authorship history was found in the package. The origin of the additions therefore remains unclear. The omission of the upstream notice also needs attention when distributing the package.
 
-## Матрица заимствования
+## Reuse matrix
 
-| Направление | Источник |
+| Area | Source |
 | --- | --- |
-| Базовый Lua API и обозримое ядро | Catse |
-| Серверная политика взаимодействий | Собственная реализация с учётом MetaStruct |
-| Калибровка и presets моделей | Pescorr |
-| Input remapping и wizard | Pescorr после переработки pipeline |
-| Foregrip и оружейные настройки | Pescorr |
+| Base Lua API and an easy-to-follow core | Catse |
+| Server-side interaction policy | Custom implementation informed by MetaStruct |
+| Calibration and model presets | Pescorr |
+| Input remapping and wizard | Pescorr, after reworking the pipeline |
+| Foregrip and weapon settings | Pescorr |
 | VR keyboard, quick menu, favorites | Pescorr |
-| Адаптеры транспорта | Выборочно Pescorr под используемые базы |
-| SlimeVR controller bindings | Идея SlimeVR patch |
-| Native backend | Исследованный модуль после исправлений |
-| Authoritative physical reload | Проектировать отдельно |
+| Vehicle adapters | Selected Pescorr adapters for the vehicle bases in use |
+| SlimeVR controller bindings | The approach used in the SlimeVR patch |
+| Native backend | The module examined, after fixes |
+| Authoritative physical reload | Design separately |
 
-## Порядок разработки
+## Development sequence
 
-1. Согласовать native/Lua contract: версии, capabilities, action limits, tracking validity.
-2. Сделать надёжную VR-сессию: запуск с rollback, повторный вход, остановка, освобождение ввода и ресурсов.
-3. Закрыть серверную границу: позы, reach, pickup/drop, двери, телепорт, muzzle. Права NxRP остаются серверными.
-4. Версионировать сетевой протокол и ограничить рассылку поз нужными получателями.
-5. Стабилизировать origin и locomotion: один владелец transform, один контроллер движения, явные vehicle adapters.
-6. Добавлять функции Pescorr: калибровка и ввод, затем оружие и интерфейсы.
-7. Отдельно проверять FBT и сложную физику, включая потерю трекеров и восстановление.
+1. Align the native module and Lua code on a common contract: versions, capabilities, action limits, and tracking validity.
+2. Make VR sessions reliable: support startup with rollback, reentry, shutdown, and release of inputs and resources.
+3. Secure the server boundary: validate poses, reach, pickups and drops, door interactions, teleportation, and muzzle data. Keep NxRP permissions on the server.
+4. Version the network protocol and send poses only to the recipients who need them.
+5. Stabilize the origin and locomotion: use one owner for the transform, one movement controller, and explicit vehicle adapters.
+6. Add Pescorr features: calibration and input first, then weapons and interfaces.
+7. Test FBT and complex physics separately, including tracker loss and recovery.
 
-## Проверки будущей реализации
+## Checks for the future implementation
 
-- Повторные start/stop, частичная ошибка запуска, потеря фокуса и tracking.
-- Смерть/respawn, reconnect, смена модели и оружия, вход/выход из транспорта.
-- Выход удалённого VR-игрока не удаляет локальные ресурсы.
-- Full update и восстановление сетевого состояния без перезапуска authoritative gameplay.
-- Release всех удерживаемых input actions при смене схемы, выходе и ошибке.
-- Сервер отклоняет недопустимые позы, reach, damage, spawn, teleport и скорости броска.
-- FBT удаляет только собственные callbacks, корректно обрабатывает потерю и возврат трекеров.
-- Миграция bindings сохраняет пользовательские настройки и переживает reset/regeneration.
-- Производительность измеряется в игре; наличие preset или guard не является доказательством улучшения FPS.
+- Test repeated starts and stops, failures partway through startup, loss of focus, and loss of tracking.
+- Test death and respawn, reconnecting, changing models and weapons, and entering and exiting vehicles.
+- When a remote VR player leaves, local resources remain intact.
+- A full update and recovery of network state do not restart authoritative gameplay.
+- All held input actions are released when switching mappings, on exit, and on error.
+- The server rejects invalid poses, reach, damage, spawns, teleports, and throw velocities.
+- FBT removes only its own callbacks and correctly handles tracker loss and recovery.
+- Binding migration preserves user settings and survives resets and regeneration.
+- Measure performance in the game. The presence of a preset or guard does not prove that FPS improves.
 
-## Лицензии
+## Licenses
 
-- Оригинал и MetaStruct: BSD-3-Clause.
-- Pescorr и native module: zlib-style условия.
-- При объединении сохранять применимые upstream notices, атрибуцию и обозначение изменённых версий.
-- Лицензия Lua-кода не покрывает автоматически DLL, SDK и сторонние assets.
-- SlimeVR-пакет и HTC/SRanipal payload требуют отдельного уточнения происхождения/условий.
+- Original project and MetaStruct: BSD-3-Clause.
+- Pescorr and the native module: zlib-style terms.
+- When combining projects, retain the applicable upstream notices and attribution, and identify modified versions as such.
+- The license for the Lua code does not automatically cover DLLs, SDKs, or third-party assets.
+- The provenance and terms of the SlimeVR package and the HTC/SRanipal payload require separate clarification.
 
-## Итоговое решение
+## Final decision
 
-Catse даёт основу, Pescorr даёт функциональные наработки, MetaStruct показывает часть направлений защиты. Нативный модуль требует отдельного инженерного сопровождения. Главная ценность собственного форка должна заключаться в согласованности подсистем, серверной безопасности и надёжном жизненном цикле, а не в механическом накоплении возможностей.
+Catse provides the foundation, Pescorr contributes feature implementations, and MetaStruct illustrates some approaches to security. The native module needs dedicated engineering support. The main value of a custom fork should come from well-integrated subsystems, server-side security, and a reliable lifecycle, not simply from adding more features.
